@@ -230,6 +230,19 @@ public sealed class ExplorationDiscoveryTests : IDisposable
                     </html>
                     """,
                     new Uri("https://alternate.example.com/")),
+                "https://alternate.example.com/blog/atom.xml" => XmlResponse(
+                    """<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom"><title>Alternate</title></feed>""",
+                    "application/atom+xml",
+                    new Uri("https://alternate.example.com/blog/atom.xml")),
+
+                // Advertised alternate returns 404 -> falls back to /rss.xml.
+                "https://deadalt.example.com/" => HtmlResponse(
+                    """<html><head><title>Dead Alt</title><link rel="alternate" type="application/rss+xml" href="/broken.xml" /></head></html>""",
+                    new Uri("https://deadalt.example.com/")),
+                "https://deadalt.example.com/rss.xml" => XmlResponse(
+                    """<?xml version="1.0"?><!-- comment --><rss version="2.0"><channel><title>Dead Alt</title></channel></rss>""",
+                    "application/rss+xml",
+                    new Uri("https://deadalt.example.com/rss.xml")),
 
                 // No alternate link in HTML, /feed returns HTML soft-404 (rejected), /rss.xml returns RSS XML.
                 "https://fallback.example.com/" => HtmlResponse(
@@ -274,6 +287,10 @@ public sealed class ExplorationDiscoveryTests : IDisposable
         Assert.Equal("Alternate & Engineering Blog", altProbe.DisplayName);
         Assert.Equal(200, altProbe.HttpStatus);
 
+        var deadAltProbe = await discovery.ProbeFeedAsync("https://deadalt.example.com", TestContext.Current.CancellationToken);
+        Assert.True(deadAltProbe.FeedDetected);
+        Assert.Equal("https://deadalt.example.com/rss.xml", deadAltProbe.FeedUrl);
+
         var fallbackProbe = await discovery.ProbeFeedAsync("https://fallback.example.com", TestContext.Current.CancellationToken);
         Assert.True(fallbackProbe.FeedDetected);
         Assert.Equal("feed", fallbackProbe.Kind);
@@ -312,9 +329,9 @@ public sealed class ExplorationDiscoveryTests : IDisposable
 
         var proposed = ExplorationDiscovery.ProposeCandidates(store, candidates, maxPropose: 2);
 
-        Assert.Equal(["new-feed-example-com", "new-blog-example-com"], proposed);
+        Assert.Equal(["new-feed_example_com", "new-blog_example_com"], proposed);
 
-        var feedSrc = store.GetSource("new-feed-example-com");
+        var feedSrc = store.GetSource("new-feed_example_com");
         Assert.NotNull(feedSrc);
         Assert.False(feedSrc.Enabled);
         Assert.Equal("feed", feedSrc.Kind);
@@ -324,7 +341,7 @@ public sealed class ExplorationDiscoveryTests : IDisposable
         Assert.Equal("systems,rust", feedSrc.Topics);
         Assert.StartsWith("Proposed by factory:", feedSrc.Notes, StringComparison.Ordinal);
 
-        var blogSrc = store.GetSource("new-blog-example-com");
+        var blogSrc = store.GetSource("new-blog_example_com");
         Assert.NotNull(blogSrc);
         Assert.False(blogSrc.Enabled);
         Assert.Equal("blog", blogSrc.Kind);
@@ -332,11 +349,11 @@ public sealed class ExplorationDiscoveryTests : IDisposable
 
         // Tombstoned host was NOT resurrected.
         Assert.Null(store.GetSource("rejected-blog"));
-        Assert.Null(store.GetSource("rejected-example-com"));
+        Assert.Null(store.GetSource("rejected_example_com"));
 
         // Re-running propose skips already proposed paused sources too, and only adds overflow.
         var secondPass = ExplorationDiscovery.ProposeCandidates(store, candidates, maxPropose: 5);
-        Assert.Equal(["overflow-example-com"], secondPass);
+        Assert.Equal(["overflow_example_com"], secondPass);
     }
 
     [Fact]
@@ -544,8 +561,8 @@ public sealed class ExplorationDiscoveryTests : IDisposable
         Assert.Throws<ArgumentException>(() => ExplorationDiscovery.DiscoverFromExplored(store, new ExplorationDiscoveryOptions(Limit: 201)));
 
         // Store ProposeSources guards: invalid maxPropose, empty list, blank name, invalid URL, blank DisplayName.
-        Assert.Throws<ArgumentException>(() => store.ProposeSources([], maxPropose: 0));
-        Assert.Empty(store.ProposeSources([]));
+        Assert.Throws<ArgumentException>(() => store.ProposeSources(Array.Empty<ExplorationSourceInput>(), maxPropose: 0));
+        Assert.Empty(store.ProposeSources(Array.Empty<ExplorationSourceInput>()));
         Assert.Empty(store.ProposeSources([
             new ExplorationSourceInput(null, "  ", "https://blank-name.example.com", "blog", "weekly"),
             new ExplorationSourceInput(null, "Bad Url", "not-a-url", "blog", "weekly"),
@@ -553,7 +570,7 @@ public sealed class ExplorationDiscoveryTests : IDisposable
         var proposedBlankDisplay = ExplorationDiscovery.ProposeCandidates(
             store,
             [new DiscoveryCandidate("clean.example.com", "", "https://clean.example.com", "blog", 2, 4, [], [], "vault", "test")]);
-        Assert.Equal(["clean-example-com"], proposedBlankDisplay);
+        Assert.Equal(["clean_example_com"], proposedBlankDisplay);
 
         // Blogroll with empty anchor text, duplicate URLs, single-quoted href, unquoted <link> attributes,
         // whitespace-only <title>, and >2048 char feed XML.
@@ -576,6 +593,10 @@ public sealed class ExplorationDiscoveryTests : IDisposable
                     req.RequestUri),
                 "https://unquoted.example.com/" => HtmlResponse(
                     "<html><head><title>   </title><link rel=alternate type='application/rss+xml' href=/rss.xml></head></html>",
+                    req.RequestUri),
+                "https://unquoted.example.com/rss.xml" => XmlResponse(
+                    "<?xml version=\"1.0\"?><rss version=\"2.0\"><channel><title>Unquoted</title></channel></rss>",
+                    "application/rss+xml",
                     req.RequestUri),
                 "https://bigxml.example.com/" => XmlResponse(
                     $"<?xml version=\"1.0\"?><rss version=\"2.0\"><channel><title>   </title><description>{bigPadding}</description></channel></rss>",
@@ -601,6 +622,125 @@ public sealed class ExplorationDiscoveryTests : IDisposable
         var bigXmlProbe = await discovery.ProbeFeedAsync("https://bigxml.example.com/", TestContext.Current.CancellationToken);
         Assert.True(bigXmlProbe.FeedDetected);
         Assert.Equal("Bigxml", bigXmlProbe.DisplayName);
+    }
+
+    [Fact]
+    public async Task Discovery_enforces_security_destination_policy_ids_schemes_ports_shared_feeds_and_xml_roots()
+    {
+        // 1. Collision-resistant & <=100-char source IDs.
+        var hyphenHostId = ExplorationDiscovery.BuildSourceId("a-b.example.com");
+        var dotHostId = ExplorationDiscovery.BuildSourceId("a.b.example.com");
+        Assert.NotEqual(hyphenHostId, dotHostId);
+        Assert.Equal("a-b_example_com", hyphenHostId);
+        Assert.Equal("a_b_example_com", dotHostId);
+
+        var longHost = $"{new string('a', 60)}.{new string('b', 40)}.com";
+        var longId = ExplorationDiscovery.BuildSourceId(longHost);
+        Assert.True(longId.Length <= 100);
+        Assert.Equal(longId, ExplorationDiscovery.BuildSourceId(longHost));
+        Assert.StartsWith("src_", ExplorationDiscovery.BuildSourceId("!!!"), StringComparison.Ordinal);
+
+        // 2. Destination IP & URI policy (SSRF protection).
+        Assert.True(ExplorationDiscovery.IsDisallowedIpAddress(IPAddress.Loopback));
+        Assert.True(ExplorationDiscovery.IsDisallowedIpAddress(IPAddress.IPv6Loopback));
+        Assert.True(ExplorationDiscovery.IsDisallowedIpAddress(IPAddress.Any));
+        Assert.True(ExplorationDiscovery.IsDisallowedIpAddress(IPAddress.Parse("10.0.0.1")));
+        Assert.True(ExplorationDiscovery.IsDisallowedIpAddress(IPAddress.Parse("100.64.0.1")));
+        Assert.True(ExplorationDiscovery.IsDisallowedIpAddress(IPAddress.Parse("169.254.169.254")));
+        Assert.True(ExplorationDiscovery.IsDisallowedIpAddress(IPAddress.Parse("172.16.0.1")));
+        Assert.True(ExplorationDiscovery.IsDisallowedIpAddress(IPAddress.Parse("192.168.1.1")));
+        Assert.True(ExplorationDiscovery.IsDisallowedIpAddress(IPAddress.Parse("224.0.0.1")));
+        Assert.True(ExplorationDiscovery.IsDisallowedIpAddress(IPAddress.Parse("fe80::1")));
+        Assert.True(ExplorationDiscovery.IsDisallowedIpAddress(IPAddress.Parse("fd00::1")));
+        Assert.True(ExplorationDiscovery.IsDisallowedIpAddress(IPAddress.Parse("::ffff:127.0.0.1")));
+        Assert.False(ExplorationDiscovery.IsDisallowedIpAddress(IPAddress.Parse("93.184.216.34")));
+        Assert.False(ExplorationDiscovery.IsDisallowedIpAddress(IPAddress.Parse("2606:2800:220:1:248:1893:25c8:1946")));
+
+        Assert.Throws<ArgumentException>(() => ExplorationDiscovery.ValidateDestinationUri(new Uri("http://localhost/test")));
+        Assert.Throws<ArgumentException>(() => ExplorationDiscovery.ValidateDestinationUri(new Uri("http://foo.local/test")));
+        Assert.Throws<ArgumentException>(() => ExplorationDiscovery.ValidateDestinationUri(new Uri("http://meta.internal/test")));
+        Assert.Throws<ArgumentException>(() => ExplorationDiscovery.ValidateDestinationUri(new Uri("http://user:pass@example.com/")));
+        Assert.Throws<ArgumentException>(() => ExplorationDiscovery.ValidateDestinationUri(new Uri("http://169.254.169.254/latest/meta-data/")));
+        Assert.Throws<ArgumentException>(() => ExplorationDiscovery.ValidateDestinationUri(new Uri("ftp://example.com/")));
+
+        // 3. XML root-marker validation rejects fake MIME/HTML/non-root <rss>, accepts valid roots with BOM/PI/comments/DOCTYPE.
+        Assert.False(ExplorationDiscovery.IsValidFeedResponse(""));
+        Assert.False(ExplorationDiscovery.IsValidFeedResponse("<html><body><p>&lt;rss&gt; and <rss></p></body></html>"));
+        Assert.False(ExplorationDiscovery.IsValidFeedResponse("<?xml version=\"1.0\"?><urlset></urlset>"));
+        Assert.False(ExplorationDiscovery.IsValidFeedResponse("<?xml version=\"1.0\""));
+        Assert.False(ExplorationDiscovery.IsValidFeedResponse("<!-- unclosed"));
+        Assert.False(ExplorationDiscovery.IsValidFeedResponse("<!DOCTYPE html"));
+        Assert.True(ExplorationDiscovery.IsValidFeedResponse("\uFEFF <?xml version=\"1.0\"?><!-- hi --><!DOCTYPE rss><rss version=\"2.0\"></rss>"));
+        Assert.True(ExplorationDiscovery.IsValidFeedResponse("<rdf:RDF xmlns=\"http://purl.org/rss/1.0/\"></rdf:RDF>"));
+
+        // 4. Explicit MinMentions overrides Technical Blogs single-mention default, and HTTP-only scheme is preserved.
+        var vaultRoot = Path.Join(_temp.Path, "vault-scheme-min");
+        WriteNote(vaultRoot, "Technical Blogs/HttpOnly.md", "---\nsource: http://legacy.example.com/post\n---\nLegacy HTTP blog.");
+        var store = new ExplorationStore(DbPath, _clock);
+        var defaultVault = ExplorationDiscovery.DiscoverFromVault(vaultRoot, store);
+        var legacy = Assert.Single(defaultVault.Candidates);
+        Assert.Equal("http://legacy.example.com", legacy.CandidateUrl);
+        Assert.Empty(ExplorationDiscovery.DiscoverFromVault(vaultRoot, store, new ExplorationDiscoveryOptions(MinMentions: 3)).Candidates);
+
+        // 5. Shared feed provider host (feeds.feedburner.com) does NOT block independent websites.
+        var sharedFeedCandidates = new List<DiscoveryCandidate>
+        {
+            new("alpha-site.example.com", "Alpha", "https://alpha-site.example.com", "feed", 2, 4, [], [], "vault", "alpha", FeedUrl: "https://feeds.feedburner.com/alpha", FeedDetected: true),
+            new("beta-site.example.com", "Beta", "https://beta-site.example.com", "feed", 2, 4, [], [], "vault", "beta", FeedUrl: "https://feeds.feedburner.com/beta", FeedDetected: true),
+        };
+        var sharedProposed = ExplorationDiscovery.ProposeCandidates(store, sharedFeedCandidates, maxPropose: 5);
+        Assert.Equal(["alpha-site_example_com", "beta-site_example_com"], sharedProposed);
+
+        // 6. Port preservation on DiscoverFromUrlAsync + redirect-to-private-IP blocking + max-redirects guard.
+        var seenUris = new List<string>();
+        using var handler = new StubHttpHandler((req, _) =>
+        {
+            var url = req.RequestUri!.AbsoluteUri;
+            seenUris.Add(url);
+            if (url == "http://blogroll.example.org:8080/links")
+            {
+                return Task.FromResult(HtmlResponse("<a href=\"http://http-blog.example.com/a\">HTTP Blog</a>", req.RequestUri));
+            }
+
+            if (url == "https://redir-evil.example.com/")
+            {
+                return Task.FromResult(RedirectResponse(HttpStatusCode.Found, new Uri("http://127.0.0.1:8090/internal")));
+            }
+
+            if (url == "https://redir-loop.example.com/")
+            {
+                return Task.FromResult(RedirectResponse(HttpStatusCode.MovedPermanently, new Uri("/loop", UriKind.Relative)));
+            }
+
+            if (url == "https://redir-loop.example.com/loop")
+            {
+                return Task.FromResult(RedirectResponse(HttpStatusCode.Found, new Uri("/loop", UriKind.Relative)));
+            }
+
+            if (url == "https://fake-mime.example.com/")
+            {
+                return Task.FromResult(XmlResponse("<html><body>Not a feed</body></html>", "application/rss+xml", req.RequestUri));
+            }
+
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+        });
+        using var http = new HttpClient(handler);
+        var discovery = new ExplorationDiscovery(http);
+
+        var portResult = await discovery.DiscoverFromUrlAsync("http://blogroll.example.org:8080/links", store, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Contains("http://blogroll.example.org:8080/links", seenUris);
+        Assert.Equal("http://http-blog.example.com", Assert.Single(portResult.Candidates).CandidateUrl);
+
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            discovery.DiscoverFromUrlAsync("https://redir-evil.example.com/", store, cancellationToken: TestContext.Current.CancellationToken));
+        Assert.DoesNotContain(seenUris, u => u.Contains("127.0.0.1", StringComparison.Ordinal));
+
+        await Assert.ThrowsAsync<HttpRequestException>(() =>
+            discovery.DiscoverFromUrlAsync("https://redir-loop.example.com/", store, cancellationToken: TestContext.Current.CancellationToken));
+
+        var fakeMimeProbe = await discovery.ProbeFeedAsync("https://fake-mime.example.com/", TestContext.Current.CancellationToken);
+        Assert.False(fakeMimeProbe.FeedDetected);
+        Assert.False((await discovery.ProbeFeedAsync("http://127.0.0.1/internal", TestContext.Current.CancellationToken)).FeedDetected);
     }
 
     private static void WriteNote(string root, string relativePath, string content)
@@ -629,6 +769,13 @@ public sealed class ExplorationDiscoveryTests : IDisposable
             Content = content,
             RequestMessage = new HttpRequestMessage(HttpMethod.Get, requestUri),
         };
+    }
+
+    private static HttpResponseMessage RedirectResponse(HttpStatusCode status, Uri location)
+    {
+        var response = new HttpResponseMessage(status);
+        response.Headers.Location = location;
+        return response;
     }
 
     private sealed class StubHttpHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> respond) : HttpMessageHandler

@@ -252,6 +252,7 @@ export interface ExploreDiscoveryCandidateView {
   feed_url: string | null;
   feed_detected: boolean;
   http_status: number | null;
+  suggested_id?: string | null;
 }
 
 export interface ExploreDiscoveryStatsView {

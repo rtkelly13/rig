@@ -307,6 +307,18 @@ public sealed class ExploreCommandTests : IDisposable
                 });
             }
 
+            if (url == "https://jvns.ca/atom.xml")
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(
+                        """<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom"><title>Julia Evans</title></feed>""",
+                        Encoding.UTF8,
+                        "application/atom+xml"),
+                    RequestMessage = new HttpRequestMessage(HttpMethod.Get, req.RequestUri),
+                });
+            }
+
             if (url == "https://blogroll.example.org/list")
             {
                 return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
@@ -340,7 +352,7 @@ public sealed class ExploreCommandTests : IDisposable
         Assert.Equal(1, (int?)vaultJson["import_visited"]!["imported"]);
 
         // Proposed source is persisted in paused (disabled) state.
-        var proposed = store.GetSource("jvns-ca");
+        var proposed = store.GetSource("jvns_ca");
         Assert.NotNull(proposed);
         Assert.False(proposed.Enabled);
         Assert.Equal("feed", proposed.Kind);
@@ -354,6 +366,10 @@ public sealed class ExploreCommandTests : IDisposable
         // Validation errors exit 2.
         Assert.Equal(2, await Run("explore", "discover", "--import-visited"));
         Assert.Contains("--import-visited requires --vault", _err.ToString(), StringComparison.Ordinal);
+        Assert.Equal(2, await Run("explore", "discover", "--from-url", "   "));
+        Assert.Contains("--from-url must not be blank", _err.ToString(), StringComparison.Ordinal);
+        Assert.Equal(2, await Run("explore", "discover", "--vault", "   "));
+        Assert.Contains("--vault must not be blank", _err.ToString(), StringComparison.Ordinal);
         Assert.Equal(2, await Run("explore", "discover", "--vault", vaultDir, "--from-explored"));
         Assert.Equal(2, await Run("explore", "discover", "--limit", "0"));
         Assert.Equal(2, await Run("explore", "discover", "--max-propose", "0"));
@@ -399,7 +415,7 @@ public sealed class ExploreCommandTests : IDisposable
         _out.GetStringBuilder().Clear();
         _err.GetStringBuilder().Clear();
         var root = new RootCommand();
-        root.Subcommands.Add(ExploreHandler.Build(new ExploreHost(DbPath, CatalogPath, () => _vault, _clock, syncHttp), _out, _err));
+        root.Subcommands.Add(ExploreHandler.Build(new ExploreHost(DbPath, CatalogPath, () => _vault, _clock, syncHttp, syncHttp), _out, _err));
         var parsed = root.Parse(args);
         if (parsed.Errors.Count > 0)
         {

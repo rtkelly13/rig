@@ -259,8 +259,16 @@ internal static class ExploreRoutes
                     throw new OpsRequestException(StatusCodes.Status400BadRequest, "url is required when mode is 'url'");
                 }
 
-                var normalizedUrl = ExplorationVocabulary.NormalizeHttpUrl(request.Url);
-                discovered = await discoverer.DiscoverFromUrlAsync(normalizedUrl, store, options, context.RequestAborted).ConfigureAwait(false);
+                var rawUrl = request.Url.Trim();
+                _ = ExplorationVocabulary.NormalizeHttpUrl(rawUrl);
+                try
+                {
+                    discovered = await discoverer.DiscoverFromUrlAsync(rawUrl, store, options, context.RequestAborted).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (!context.RequestAborted.IsCancellationRequested)
+                {
+                    throw new OpsRequestException(StatusCodes.Status503ServiceUnavailable, "Timed out while fetching the discovery URL.");
+                }
             }
             else
             {

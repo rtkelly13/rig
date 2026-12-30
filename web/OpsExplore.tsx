@@ -480,13 +480,15 @@ function ExplorePage() {
 
   const handleAddCandidate = (candidate: ExploreDiscoveryCandidateView, enabled: boolean) => {
     setBusy(`discover-add:${candidate.host}`);
-    const hostId = candidate.host
+    const fallbackId = candidate.host
       .trim()
       .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-+|-+$/g, '');
+      .replaceAll('.', '_')
+      .replace(/[^a-z0-9_-]+/g, '-')
+      .replace(/^[-_]+|[-_]+$/g, '')
+      .slice(0, 100);
     const payload: ExploreSourcePayload = {
-      id: hostId || null,
+      id: candidate.suggested_id || fallbackId || null,
       name: candidate.display_name || candidate.host,
       url: candidate.feed_detected && candidate.feed_url ? candidate.feed_url : candidate.candidate_url,
       kind: candidate.feed_detected ? 'feed' : 'blog',

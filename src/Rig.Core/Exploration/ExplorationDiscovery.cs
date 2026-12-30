@@ -1,6 +1,9 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Sockets;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using Rig.Core.Text;
@@ -20,6 +23,8 @@ public sealed partial class ExplorationDiscovery
     private const int MaxSampleNotes = 3;
     private const int MaxTopicsPerCandidate = 5;
     private const int MaxProbeConcurrency = 4;
+    private const int MaxRedirects = 5;
+    private const int MaxSourceIdLength = 100;
 
     private static readonly TimeSpan PageFetchTimeout = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan FeedProbeTimeout = TimeSpan.FromSeconds(5);
@@ -125,6 +130,137 @@ public sealed partial class ExplorationDiscovery
     public ExplorationDiscovery(HttpClient? http = null)
     {
         _http = http;
+    }
+
+    /// <summary>
+    /// Creates an <see cref="HttpClient"/> configured with <c>AllowAutoRedirect = false</c> and a connection-time
+    /// destination guard that rejects loopback, private, link-local, CGNAT, multicast, and unspecified addresses.
+    /// </summary>
+    [SuppressMessage("Reliability", "CA2000", Justification = "Handler ownership transfers to the returned HttpClient via disposeHandler: true.")]
+    public static HttpClient CreateSafeHttpClient()
+    {
+        var handler = new SocketsHttpHandler
+        {
+            AllowAutoRedirect = false,
+            ConnectCallback = ConnectPublicAddressAsync,
+        };
+        return new HttpClient(handler, disposeHandler: true)
+        {
+            Timeout = Timeout.InfiniteTimeSpan,
+        };
+    }
+
+    /// <summary>
+    /// Builds a stable, collision-resistant source id (at most 100 characters) from a normalized host name.
+    /// Distinguishes dots from hyphens (<c>a.b.example.com</c> vs <c>a-b.example.com</c>) and appends a deterministic
+    /// hash suffix when truncation is required.
+    /// </summary>
+    public static string BuildSourceId(string host, string? fallbackName = null)
+    {
+        var normalized = NormalizeHost(host);
+        var source = normalized.Length > 0 ? normalized : (fallbackName ?? string.Empty).Trim().ToLowerInvariant();
+        var builder = new StringBuilder(source.Length);
+        foreach (var ch in source)
+        {
+            if (char.IsAsciiLetterOrDigit(ch) || ch == '-')
+            {
+                builder.Append(ch);
+            }
+            else if (ch == '.')
+            {
+                builder.Append('_');
+            }
+            else if (builder.Length > 0 && builder[^1] != '-')
+            {
+                builder.Append('-');
+            }
+        }
+
+        var candidate = builder.ToString().Trim('-', '_');
+        if (candidate.Length == 0 || !char.IsAsciiLetterOrDigit(candidate[0]))
+        {
+            var hash = ComputeShortHash(source);
+            return $"src_{hash}";
+        }
+
+        if (candidate.Length <= MaxSourceIdLength)
+        {
+            return candidate;
+        }
+
+        var suffix = ComputeShortHash(source);
+        var prefix = candidate[..(MaxSourceIdLength - suffix.Length - 1)].TrimEnd('-', '_');
+        return $"{prefix}_{suffix}";
+    }
+
+    /// <summary>Returns true when <paramref name="address"/> is loopback, private, link-local, CGNAT, multicast, reserved, or unspecified.</summary>
+    public static bool IsDisallowedIpAddress(IPAddress address)
+    {
+        ArgumentNullException.ThrowIfNull(address);
+        if (address.IsIPv4MappedToIPv6)
+        {
+            address = address.MapToIPv4();
+        }
+
+        if (IPAddress.IsLoopback(address) || address.Equals(IPAddress.Any) || address.Equals(IPAddress.IPv6Any))
+        {
+            return true;
+        }
+
+        if (address.AddressFamily == AddressFamily.InterNetwork)
+        {
+            var bytes = address.GetAddressBytes();
+            return bytes[0] == 0 // 0.0.0.0/8 unspecified
+                || bytes[0] == 10 // 10.0.0.0/8 RFC 1918
+                || (bytes[0] == 100 && bytes[1] is >= 64 and <= 127) // 100.64.0.0/10 CGNAT / Tailscale
+                || bytes[0] == 127 // 127.0.0.0/8 loopback
+                || (bytes[0] == 169 && bytes[1] == 254) // 169.254.0.0/16 link-local / cloud metadata
+                || (bytes[0] == 172 && bytes[1] is >= 16 and <= 31) // 172.16.0.0/12 RFC 1918
+                || (bytes[0] == 192 && bytes[1] == 168) // 192.168.0.0/16 RFC 1918
+                || bytes[0] >= 224; // 224.0.0.0/4 multicast & 240.0.0.0/4 reserved/broadcast
+        }
+
+        if (address.AddressFamily == AddressFamily.InterNetworkV6)
+        {
+            var bytes = address.GetAddressBytes();
+            return address.IsIPv6LinkLocal
+                || address.IsIPv6Multicast
+                || address.IsIPv6SiteLocal
+                || (bytes[0] & 0xFE) == 0xFC; // fc00::/7 ULA
+        }
+
+        return true;
+    }
+
+    /// <summary>Validates that <paramref name="uri"/> targets a permitted public HTTP(S) destination.</summary>
+    /// <exception cref="ArgumentException">The destination uses a disallowed scheme, userinfo, local host, or private IP.</exception>
+    public static void ValidateDestinationUri(Uri uri)
+    {
+        ArgumentNullException.ThrowIfNull(uri);
+        if (!uri.IsAbsoluteUri || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+        {
+            throw new ArgumentException($"Discovery destination must use http or https: {uri}", nameof(uri));
+        }
+
+        if (!string.IsNullOrEmpty(uri.UserInfo))
+        {
+            throw new ArgumentException($"Discovery destination must not include credentials: {uri}", nameof(uri));
+        }
+
+        var host = uri.DnsSafeHost.Trim().TrimEnd('.').ToLowerInvariant();
+        if (host.Length == 0
+            || host == "localhost"
+            || host.EndsWith(".localhost", StringComparison.Ordinal)
+            || host.EndsWith(".local", StringComparison.Ordinal)
+            || host.EndsWith(".internal", StringComparison.Ordinal))
+        {
+            throw new ArgumentException($"Discovery destination host is not permitted: {host}", nameof(uri));
+        }
+
+        if (IPAddress.TryParse(host, out var ip) && IsDisallowedIpAddress(ip))
+        {
+            throw new ArgumentException($"Discovery destination IP is not permitted: {host}", nameof(uri));
+        }
     }
 
     /// <summary>Normalizes a host name by lowercasing and stripping any leading <c>www.</c> prefix.</summary>
@@ -260,12 +396,12 @@ public sealed partial class ExplorationDiscovery
                     accumulators[host] = acc;
                 }
 
-                acc.AddMention(weight, noteTitle, noteTopics, inTechnicalBlogs);
+                acc.AddMention(weight, noteTitle, noteTopics, inTechnicalBlogs, ExtractScheme(normalizedUrl));
             }
         }
 
         var candidates = accumulators.Values
-            .Where(acc => acc.Mentions >= minMentions || (acc.FromTechnicalBlogs && acc.Mentions >= 1))
+            .Where(acc => acc.Mentions >= minMentions || (effective.MinMentions is null && acc.FromTechnicalBlogs && acc.Mentions >= 1))
             .OrderByDescending(acc => acc.Score)
             .ThenByDescending(acc => acc.Mentions)
             .ThenBy(acc => acc.Host, StringComparer.Ordinal)
@@ -352,7 +488,7 @@ public sealed partial class ExplorationDiscovery
             .Select(acc => new DiscoveryCandidate(
                 Host: acc.Host,
                 DisplayName: FormatHostDisplayName(acc.Host),
-                CandidateUrl: $"https://{acc.Host}",
+                CandidateUrl: $"{acc.PreferredScheme}://{acc.Host}",
                 Kind: "blog",
                 Mentions: acc.DistinctUrls,
                 Score: (acc.DistinctUrls * 2) + acc.TotalVisits,
@@ -361,7 +497,8 @@ public sealed partial class ExplorationDiscovery
                 Origin: "explored",
                 Rationale: string.Create(
                     CultureInfo.InvariantCulture,
-                    $"{acc.DistinctUrls} explored URL(s), {acc.TotalVisits} total visit(s)")))
+                    $"{acc.DistinctUrls} explored URL(s), {acc.TotalVisits} total visit(s)"),
+                SuggestedId: BuildSourceId(acc.Host)))
             .ToList();
 
         return new DiscoveryResult(
@@ -389,18 +526,17 @@ public sealed partial class ExplorationDiscovery
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(store);
-        var normalizedPageUrl = ExplorationVocabulary.NormalizeHttpUrl(pageUrl);
+        var targetUri = ParseRawHttpUri(pageUrl);
+        ValidateDestinationUri(targetUri);
         var effective = options ?? new ExplorationDiscoveryOptions();
         var minMentions = ValidateMinMentions(effective.MinMentions ?? 1);
         var limit = ValidateLimit(effective.Limit);
 
-        var (html, finalUri) = await FetchBoundedHtmlAsync(normalizedPageUrl, MaxPageBytes, PageFetchTimeout, cancellationToken)
+        var (html, finalUri) = await FetchBoundedHtmlAsync(targetUri, MaxPageBytes, PageFetchTimeout, cancellationToken)
             .ConfigureAwait(false);
 
-        var selfHosts = new HashSet<string>(StringComparer.Ordinal)
-        {
-            NormalizeHost(ExplorationVocabulary.ExtractHost(normalizedPageUrl)),
-        };
+        var originHost = NormalizeHost(targetUri.Host);
+        var selfHosts = new HashSet<string>(StringComparer.Ordinal) { originHost };
         if (finalUri is not null && finalUri.Host.Length > 0)
         {
             selfHosts.Add(NormalizeHost(finalUri.Host));
@@ -446,7 +582,7 @@ public sealed partial class ExplorationDiscovery
             }
 
             var label = string.IsNullOrWhiteSpace(anchorText) ? normalized : anchorText;
-            acc.AddUrlLink(normalized, label);
+            acc.AddUrlLink(normalized, label, ExtractScheme(normalized));
         }
 
         var candidates = accumulators.Values
@@ -459,7 +595,7 @@ public sealed partial class ExplorationDiscovery
                 origin: "url",
                 rationale: string.Create(
                     CultureInfo.InvariantCulture,
-                    $"Linked {acc.Mentions} time(s) from {NormalizeHost(ExplorationVocabulary.ExtractHost(normalizedPageUrl))}")))
+                    $"Linked {acc.Mentions} time(s) from {originHost}")))
             .ToList();
 
         return new DiscoveryResult(
@@ -483,21 +619,29 @@ public sealed partial class ExplorationDiscovery
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1054", Justification = "URL text validated by ExplorationVocabulary.")]
     public async Task<DiscoveryFeedProbe> ProbeFeedAsync(string siteUrl, CancellationToken cancellationToken = default)
     {
-        var normalized = ExplorationVocabulary.NormalizeHttpUrl(siteUrl);
-        var host = NormalizeHost(ExplorationVocabulary.ExtractHost(normalized));
+        var baseUri = ParseRawHttpUri(siteUrl);
+        var host = NormalizeHost(baseUri.Host);
         var fallbackName = FormatHostDisplayName(host);
-        var baseUri = new Uri(normalized, UriKind.Absolute);
+
+        try
+        {
+            ValidateDestinationUri(baseUri);
+        }
+        catch (ArgumentException)
+        {
+            return new DiscoveryFeedProbe(null, "blog", fallbackName, null, false);
+        }
 
         int? rootStatus = null;
         string displayName = fallbackName;
         var effectiveBase = baseUri;
 
-        using var fallbackClient = _http is null ? CreateDefaultHttpClient() : null;
+        using var fallbackClient = _http is null ? CreateSafeHttpClient() : null;
         var client = _http ?? fallbackClient!;
 
         try
         {
-            var (status, contentType, body, finalUri) = await SendBoundedGetAsync(
+            var (status, body, finalUri) = await SendBoundedGetAsync(
                 client,
                 baseUri,
                 MaxProbeHtmlBytes,
@@ -511,7 +655,7 @@ public sealed partial class ExplorationDiscovery
 
             if (status is >= 200 and < 300)
             {
-                if (IsValidFeedResponse(contentType, body))
+                if (IsValidFeedResponse(body))
                 {
                     return new DiscoveryFeedProbe(
                         FeedUrl: (finalUri ?? baseUri).AbsoluteUri,
@@ -528,14 +672,13 @@ public sealed partial class ExplorationDiscovery
                 }
 
                 var alternate = ExtractAlternateFeedUrl(body, effectiveBase);
-                if (alternate is not null)
+                if (alternate is not null && Uri.TryCreate(alternate, UriKind.Absolute, out var altUri))
                 {
-                    return new DiscoveryFeedProbe(
-                        FeedUrl: alternate,
-                        Kind: "feed",
-                        DisplayName: displayName,
-                        HttpStatus: status,
-                        FeedDetected: true);
+                    var verified = await TryVerifyFeedUrlAsync(client, altUri, displayName, cancellationToken).ConfigureAwait(false);
+                    if (verified is not null)
+                    {
+                        return verified;
+                    }
                 }
             }
         }
@@ -543,7 +686,7 @@ public sealed partial class ExplorationDiscovery
         {
             throw;
         }
-        catch (Exception failure) when (failure is HttpRequestException or TaskCanceledException or IOException or UriFormatException)
+        catch (Exception failure) when (failure is HttpRequestException or TaskCanceledException or TimeoutException or IOException or UriFormatException or ArgumentException)
         {
             // Fall through to common feed paths or graceful non-feed result.
         }
@@ -552,32 +695,10 @@ public sealed partial class ExplorationDiscovery
         foreach (var path in CommonFeedPaths)
         {
             var candidateUri = new Uri(originUri, path);
-            try
+            var verified = await TryVerifyFeedUrlAsync(client, candidateUri, displayName, cancellationToken).ConfigureAwait(false);
+            if (verified is not null)
             {
-                var (status, contentType, body, finalUri) = await SendBoundedGetAsync(
-                    client,
-                    candidateUri,
-                    MaxFeedProbeBytes,
-                    FeedProbeTimeout,
-                    cancellationToken).ConfigureAwait(false);
-
-                if (status == (int)HttpStatusCode.OK && IsValidFeedResponse(contentType, body))
-                {
-                    return new DiscoveryFeedProbe(
-                        FeedUrl: (finalUri ?? candidateUri).AbsoluteUri,
-                        Kind: "feed",
-                        DisplayName: displayName,
-                        HttpStatus: status,
-                        FeedDetected: true);
-                }
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch (Exception failure) when (failure is HttpRequestException or TaskCanceledException or IOException or UriFormatException)
-            {
-                // Ignore unreachable probe path and continue.
+                return verified;
             }
         }
 
@@ -645,7 +766,7 @@ public sealed partial class ExplorationDiscovery
         }
 
         var knownHosts = ReadKnownSourceHosts(store);
-        var inputs = new List<ExplorationSourceInput>(candidates.Count);
+        var proposals = new List<ExplorationSourceProposal>(candidates.Count);
         foreach (var candidate in candidates)
         {
             var normalizedCandidateHost = NormalizeHost(candidate.Host);
@@ -658,25 +779,25 @@ public sealed partial class ExplorationDiscovery
                 ? candidate.FeedUrl
                 : candidate.CandidateUrl;
             var kind = candidate.FeedDetected ? "feed" : "blog";
-            var id = ExplorationVocabulary.Slugify(candidate.Host);
-            if (id.Length == 0)
-            {
-                id = ExplorationVocabulary.Slugify(candidate.DisplayName);
-            }
+            var id = !string.IsNullOrWhiteSpace(candidate.SuggestedId)
+                ? candidate.SuggestedId
+                : BuildSourceId(candidate.Host, candidate.DisplayName);
 
-            inputs.Add(new ExplorationSourceInput(
-                Id: id,
-                Name: string.IsNullOrWhiteSpace(candidate.DisplayName) ? candidate.Host : candidate.DisplayName,
-                Url: targetUrl,
-                Kind: kind,
-                Cadence: "weekly",
-                Priority: "normal",
-                Enabled: false,
-                Topics: string.Join(",", candidate.Topics),
-                Notes: $"Proposed by factory: {candidate.Rationale}"));
+            proposals.Add(new ExplorationSourceProposal(
+                new ExplorationSourceInput(
+                    Id: id,
+                    Name: string.IsNullOrWhiteSpace(candidate.DisplayName) ? candidate.Host : candidate.DisplayName,
+                    Url: targetUrl,
+                    Kind: kind,
+                    Cadence: "weekly",
+                    Priority: "normal",
+                    Enabled: false,
+                    Topics: string.Join(",", candidate.Topics),
+                    Notes: $"Proposed by factory: {candidate.Rationale}"),
+                CandidateHost: normalizedCandidateHost.Length > 0 ? normalizedCandidateHost : null));
         }
 
-        return store.ProposeSources(inputs, maxPropose);
+        return store.ProposeSources(proposals, maxPropose);
     }
 
     /// <summary>
@@ -739,28 +860,64 @@ public sealed partial class ExplorationDiscovery
     }
 
     private async Task<(string Html, Uri? FinalUri)> FetchBoundedHtmlAsync(
-        string url,
+        Uri target,
         int maxBytes,
         TimeSpan timeout,
         CancellationToken cancellationToken)
     {
-        using var fallbackClient = _http is null ? CreateDefaultHttpClient() : null;
+        using var fallbackClient = _http is null ? CreateSafeHttpClient() : null;
         var client = _http ?? fallbackClient!;
-        var target = new Uri(url, UriKind.Absolute);
-        var (status, _, body, finalUri) = await SendBoundedGetAsync(client, target, maxBytes, timeout, cancellationToken)
+        var (status, body, finalUri) = await SendBoundedGetAsync(client, target, maxBytes, timeout, cancellationToken)
             .ConfigureAwait(false);
 
         if (status is < 200 or >= 300)
         {
-            throw new HttpRequestException($"GET {url} returned HTTP {status}.");
+            throw new HttpRequestException($"GET {target} returned HTTP {status}.");
         }
 
         return (body, finalUri);
     }
 
-    private static async Task<(int StatusCode, string? ContentType, string Body, Uri? FinalUri)> SendBoundedGetAsync(
+    private static async Task<DiscoveryFeedProbe?> TryVerifyFeedUrlAsync(
         HttpClient client,
-        Uri uri,
+        Uri candidateUri,
+        string displayName,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var (status, body, finalUri) = await SendBoundedGetAsync(
+                client,
+                candidateUri,
+                MaxFeedProbeBytes,
+                FeedProbeTimeout,
+                cancellationToken).ConfigureAwait(false);
+
+            if (status == (int)HttpStatusCode.OK && IsValidFeedResponse(body))
+            {
+                return new DiscoveryFeedProbe(
+                    FeedUrl: (finalUri ?? candidateUri).AbsoluteUri,
+                    Kind: "feed",
+                    DisplayName: displayName,
+                    HttpStatus: status,
+                    FeedDetected: true);
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception failure) when (failure is HttpRequestException or TaskCanceledException or TimeoutException or IOException or UriFormatException or ArgumentException)
+        {
+            // Ignore unreachable, disallowed, or malformed probe target.
+        }
+
+        return null;
+    }
+
+    private static async Task<(int StatusCode, string Body, Uri? FinalUri)> SendBoundedGetAsync(
+        HttpClient client,
+        Uri initialUri,
         int maxBytes,
         TimeSpan timeout,
         CancellationToken cancellationToken)
@@ -768,20 +925,55 @@ public sealed partial class ExplorationDiscovery
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         cts.CancelAfter(timeout);
 
-        using var request = new HttpRequestMessage(HttpMethod.Get, uri);
-        request.Headers.UserAgent.ParseAdd("rig-explore/1.0");
-        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/html"));
-        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/xhtml+xml"));
-        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/rss+xml"));
-        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/atom+xml"));
-        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("*/*", 0.8));
+        var currentUri = initialUri;
+        try
+        {
+            for (var hop = 0; hop <= MaxRedirects; hop++)
+            {
+                ValidateDestinationUri(currentUri);
 
-        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cts.Token)
-            .ConfigureAwait(false);
-        var contentType = response.Content.Headers.ContentType?.MediaType;
-        var body = await ReadBoundedTextAsync(response.Content, maxBytes, cts.Token).ConfigureAwait(false);
-        return ((int)response.StatusCode, contentType, body, response.RequestMessage?.RequestUri);
+                using var request = new HttpRequestMessage(HttpMethod.Get, currentUri);
+                request.Headers.UserAgent.ParseAdd("rig-explore/1.0");
+                request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/html"));
+                request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/xhtml+xml"));
+                request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/rss+xml"));
+                request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/atom+xml"));
+                request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("*/*", 0.8));
+
+                using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cts.Token)
+                    .ConfigureAwait(false);
+                var status = (int)response.StatusCode;
+                if (IsRedirectStatus(response.StatusCode) && response.Headers.Location is { } location)
+                {
+                    if (hop == MaxRedirects)
+                    {
+                        throw new HttpRequestException($"Too many redirects while fetching {initialUri}.");
+                    }
+
+                    currentUri = location.IsAbsoluteUri ? location : new Uri(currentUri, location);
+                    continue;
+                }
+
+                var finalUri = response.RequestMessage?.RequestUri ?? currentUri;
+                ValidateDestinationUri(finalUri);
+                var body = await ReadBoundedTextAsync(response.Content, maxBytes, cts.Token).ConfigureAwait(false);
+                return (status, body, finalUri);
+            }
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new TimeoutException($"Timed out while fetching {initialUri}.");
+        }
+
+        throw new HttpRequestException($"Too many redirects while fetching {initialUri}.");
     }
+
+    private static bool IsRedirectStatus(HttpStatusCode statusCode) =>
+        statusCode is HttpStatusCode.MovedPermanently
+            or HttpStatusCode.Found
+            or HttpStatusCode.SeeOther
+            or HttpStatusCode.TemporaryRedirect
+            or HttpStatusCode.PermanentRedirect;
 
     private static async Task<string> ReadBoundedTextAsync(HttpContent content, int maxBytes, CancellationToken cancellationToken)
     {
@@ -808,32 +1000,160 @@ public sealed partial class ExplorationDiscovery
         }
     }
 
-    private static HttpClient CreateDefaultHttpClient() =>
-        new() { Timeout = Timeout.InfiniteTimeSpan };
-
-    private static bool IsValidFeedResponse(string? contentType, string body)
+    [ExcludeFromCodeCoverage]
+    [SuppressMessage("Reliability", "CA2000", Justification = "Socket ownership transfers to NetworkStream(ownsSocket: true) on success and is disposed on every failure path.")]
+    private static async ValueTask<Stream> ConnectPublicAddressAsync(
+        SocketsHttpConnectionContext context,
+        CancellationToken cancellationToken)
     {
-        if (!string.IsNullOrWhiteSpace(contentType) && FeedMimeTypes.Contains(contentType.Trim()))
+        var addresses = await Dns.GetHostAddressesAsync(context.DnsEndPoint.Host, cancellationToken).ConfigureAwait(false);
+        if (addresses.Length == 0)
         {
-            return true;
+            throw new HttpRequestException($"Could not resolve host '{context.DnsEndPoint.Host}'.");
         }
 
-        var trimmed = body.TrimStart('\uFEFF', ' ', '\t', '\r', '\n');
-        if (trimmed.Length == 0)
+        foreach (var address in addresses)
+        {
+            if (IsDisallowedIpAddress(address))
+            {
+                throw new HttpRequestException($"Blocked connection to private or internal address for '{context.DnsEndPoint.Host}'.");
+            }
+        }
+
+        Exception? lastError = null;
+        foreach (var address in addresses)
+        {
+            var socket = new Socket(address.AddressFamily, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+            try
+            {
+                await socket.ConnectAsync(address, context.DnsEndPoint.Port, cancellationToken).ConfigureAwait(false);
+                return new NetworkStream(socket, ownsSocket: true);
+            }
+            catch (Exception failure) when (failure is SocketException or OperationCanceledException && !cancellationToken.IsCancellationRequested)
+            {
+                socket.Dispose();
+                lastError = failure;
+            }
+            catch
+            {
+                socket.Dispose();
+                throw;
+            }
+        }
+
+        throw new HttpRequestException($"Failed to connect to '{context.DnsEndPoint.Host}'.", lastError);
+    }
+
+    /// <summary>Returns true when <paramref name="body"/> has an RSS, Atom, or RDF XML root element.</summary>
+    internal static bool IsValidFeedResponse(string body)
+    {
+        if (string.IsNullOrWhiteSpace(body))
         {
             return false;
         }
 
-        var prefix = trimmed.Length > 2048 ? trimmed[..2048] : trimmed;
-        if (prefix.StartsWith("<!DOCTYPE html", StringComparison.OrdinalIgnoreCase)
-            || prefix.StartsWith("<html", StringComparison.OrdinalIgnoreCase))
+        var span = body.AsSpan();
+        var index = 0;
+        if (span.Length > 0 && span[0] == '\uFEFF')
+        {
+            index = 1;
+        }
+
+        while (index < span.Length)
+        {
+            while (index < span.Length && char.IsWhiteSpace(span[index]))
+            {
+                index++;
+            }
+
+            if (index >= span.Length || span[index] != '<')
+            {
+                return false;
+            }
+
+            var rest = span[index..];
+            if (rest.StartsWith("<?", StringComparison.Ordinal))
+            {
+                var close = rest.IndexOf("?>", StringComparison.Ordinal);
+                if (close < 0)
+                {
+                    return false;
+                }
+
+                index += close + 2;
+                continue;
+            }
+
+            if (rest.StartsWith("<!--", StringComparison.Ordinal))
+            {
+                var close = rest.IndexOf("-->", StringComparison.Ordinal);
+                if (close < 0)
+                {
+                    return false;
+                }
+
+                index += close + 3;
+                continue;
+            }
+
+            if (rest.StartsWith("<!DOCTYPE", StringComparison.OrdinalIgnoreCase))
+            {
+                var close = rest.IndexOf('>');
+                if (close < 0)
+                {
+                    return false;
+                }
+
+                index += close + 1;
+                continue;
+            }
+
+            return MatchesXmlRootTag(rest, "<rss")
+                || MatchesXmlRootTag(rest, "<feed")
+                || MatchesXmlRootTag(rest, "<rdf:RDF");
+        }
+
+        return false;
+    }
+
+    private static bool MatchesXmlRootTag(ReadOnlySpan<char> span, string tag)
+    {
+        if (!span.StartsWith(tag, StringComparison.OrdinalIgnoreCase))
         {
             return false;
         }
 
-        return prefix.Contains("<rss", StringComparison.OrdinalIgnoreCase)
-            || prefix.Contains("<feed", StringComparison.OrdinalIgnoreCase)
-            || prefix.Contains("<rdf:RDF", StringComparison.OrdinalIgnoreCase);
+        if (span.Length == tag.Length)
+        {
+            return false;
+        }
+
+        var next = span[tag.Length];
+        return char.IsWhiteSpace(next) || next is '>' or '/';
+    }
+
+    private static Uri ParseRawHttpUri(string? rawUrl)
+    {
+        if (string.IsNullOrWhiteSpace(rawUrl))
+        {
+            throw new ArgumentException("url is required.", nameof(rawUrl));
+        }
+
+        var trimmed = rawUrl.Trim();
+        return Uri.TryCreate(trimmed, UriKind.Absolute, out var uri)
+            && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps)
+            && !string.IsNullOrWhiteSpace(uri.Host)
+            ? uri
+            : throw new ArgumentException($"Expected an http or https URL: {rawUrl}", nameof(rawUrl));
+    }
+
+    private static string ExtractScheme(string normalizedUrl) =>
+        normalizedUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ? Uri.UriSchemeHttp : Uri.UriSchemeHttps;
+
+    private static string ComputeShortHash(string input)
+    {
+        var bytes = SHA256.HashData(Encoding.UTF8.GetBytes(input));
+        return Convert.ToHexStringLower(bytes)[..12];
     }
 
     private static string? ExtractAlternateFeedUrl(string html, Uri baseUri)
@@ -997,10 +1317,24 @@ public sealed partial class ExplorationDiscovery
             foreach (var subdir in subdirs)
             {
                 var name = Path.GetFileName(subdir);
-                if (!SkippedVaultDirectories.Contains(name))
+                if (SkippedVaultDirectories.Contains(name))
                 {
-                    pending.Push(subdir);
+                    continue;
                 }
+
+                try
+                {
+                    if ((File.GetAttributes(subdir) & FileAttributes.ReparsePoint) != 0)
+                    {
+                        continue;
+                    }
+                }
+                catch (Exception failure) when (failure is IOException or UnauthorizedAccessException)
+                {
+                    continue;
+                }
+
+                pending.Push(subdir);
             }
         }
     }
@@ -1322,10 +1656,17 @@ public sealed partial class ExplorationDiscovery
 
         public bool FromTechnicalBlogs { get; private set; }
 
-        public void AddMention(int weight, string noteTitle, IReadOnlyList<string> topics, bool fromTechnicalBlogs)
+        public string PreferredScheme { get; private set; } = Uri.UriSchemeHttp;
+
+        public void AddMention(int weight, string noteTitle, IReadOnlyList<string> topics, bool fromTechnicalBlogs, string scheme)
         {
             Mentions++;
             Score += weight;
+            if (string.Equals(scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+            {
+                PreferredScheme = Uri.UriSchemeHttps;
+            }
+
             if (fromTechnicalBlogs)
             {
                 FromTechnicalBlogs = true;
@@ -1342,11 +1683,15 @@ public sealed partial class ExplorationDiscovery
             }
         }
 
-        public void AddUrlLink(string normalizedUrl, string label)
+        public void AddUrlLink(string normalizedUrl, string label, string scheme)
         {
             Mentions++;
             var isNewUrl = _distinctLinks.Add(normalizedUrl);
             Score += isNewUrl ? 2 : 1;
+            if (string.Equals(scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+            {
+                PreferredScheme = Uri.UriSchemeHttps;
+            }
 
             if (_sampleNotes.Count < MaxSampleNotes && !string.IsNullOrWhiteSpace(label) && _sampleNoteSet.Add(label))
             {
@@ -1366,14 +1711,15 @@ public sealed partial class ExplorationDiscovery
             return new DiscoveryCandidate(
                 Host: Host,
                 DisplayName: FormatHostDisplayName(Host),
-                CandidateUrl: $"https://{Host}",
+                CandidateUrl: $"{PreferredScheme}://{Host}",
                 Kind: "blog",
                 Mentions: Mentions,
                 Score: Score,
                 Topics: topics,
                 SampleNotes: [.. _sampleNotes],
                 Origin: origin,
-                Rationale: rationale);
+                Rationale: rationale,
+                SuggestedId: BuildSourceId(Host));
         }
     }
 
@@ -1388,12 +1734,19 @@ public sealed partial class ExplorationDiscovery
 
         public int TotalVisits { get; private set; }
 
+        public string PreferredScheme { get; private set; } = Uri.UriSchemeHttp;
+
         public IReadOnlyList<string> SampleNotes => _sampleNotes;
 
         public void AddUrl(ExploredUrl item)
         {
             DistinctUrls++;
             TotalVisits += Math.Max(1, item.VisitCount);
+            if (string.Equals(ExtractScheme(item.NormalizedUrl), Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+            {
+                PreferredScheme = Uri.UriSchemeHttps;
+            }
+
             var label = !string.IsNullOrWhiteSpace(item.NotePath) ? item.NotePath : item.NormalizedUrl;
             if (_sampleNotes.Count < MaxSampleNotes && _sampleSet.Add(label))
             {

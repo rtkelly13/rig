@@ -380,7 +380,13 @@ public sealed record DiscoveryCandidate(
     string Rationale,
     string? FeedUrl = null,
     bool FeedDetected = false,
-    int? HttpStatus = null);
+    int? HttpStatus = null,
+    string? SuggestedId = null);
+
+/// <summary>A proposed source paired with its original website host so shared feed providers do not collide.</summary>
+public sealed record ExplorationSourceProposal(
+    ExplorationSourceInput Source,
+    string? CandidateHost = null);
 
 /// <summary>Summary counts for a source discovery run.</summary>
 public sealed record DiscoveryStats(

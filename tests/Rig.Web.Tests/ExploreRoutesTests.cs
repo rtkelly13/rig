@@ -405,13 +405,13 @@ public sealed class ExploreRoutesTests : IAsyncLifetime
         var vaultJson = JsonNode.Parse(await vaultResp.Content.ReadAsStringAsync(TestContext.Current.CancellationToken))!;
         Assert.Single(vaultJson["candidates"]!.AsArray());
         Assert.Equal("jvns.ca", (string?)vaultJson["candidates"]![0]!["host"]);
-        Assert.Equal(["jvns-ca"], vaultJson["proposed_ids"]!.AsArray().Select(n => (string)n!).ToArray());
-        Assert.False(store.GetSource("jvns-ca")!.Enabled);
+        Assert.Equal(["jvns_ca"], vaultJson["proposed_ids"]!.AsArray().Select(n => (string)n!).ToArray());
+        Assert.False(store.GetSource("jvns_ca")!.Enabled);
 
         // create_only refuses to overwrite an existing active or tombstoned source ID.
-        using var collisionActive = await PostAsync("/api/ops/explore/sources", """{"id":"jvns-ca","name":"Other","url":"https://other.example.com","kind":"blog","cadence":"weekly","create_only":true}""");
+        using var collisionActive = await PostAsync("/api/ops/explore/sources", """{"id":"jvns_ca","name":"Other","url":"https://other.example.com","kind":"blog","cadence":"weekly","create_only":true}""");
         Assert.Equal(HttpStatusCode.BadRequest, collisionActive.StatusCode);
-        Assert.Equal("https://jvns.ca", store.GetSource("jvns-ca")!.Url);
+        Assert.Equal("https://jvns.ca", store.GetSource("jvns_ca")!.Url);
 
         using var collisionTombstone = await PostAsync("/api/ops/explore/sources", """{"id":"tomb-src","name":"Resurrect Attempt","url":"https://other2.example.com","kind":"blog","cadence":"weekly","create_only":true}""");
         Assert.Equal(HttpStatusCode.BadRequest, collisionTombstone.StatusCode);
@@ -446,6 +446,20 @@ public sealed class ExploreRoutesTests : IAsyncLifetime
                 });
             }
 
+            if (uri == "https://example-indie.dev/rss.xml")
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""<?xml version="1.0"?><rss version="2.0"><channel><title>Indie Dev</title></channel></rss>""", Encoding.UTF8, "application/rss+xml"),
+                    RequestMessage = new HttpRequestMessage(HttpMethod.Get, req.RequestUri),
+                });
+            }
+
+            if (uri == "https://timeout.example.org/links")
+            {
+                throw new TaskCanceledException("simulated timeout");
+            }
+
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
         });
         using var stubHttp = new HttpClient(stubHandler);
@@ -478,6 +492,12 @@ public sealed class ExploreRoutesTests : IAsyncLifetime
         Assert.Equal("https://example-indie.dev/rss.xml", (string?)urlJson["candidates"]![0]!["feed_url"]);
         Assert.True((bool?)urlJson["candidates"]![0]!["feed_detected"]);
         Assert.Equal(1, (int?)urlJson["stats"]!["feeds_detected"]);
+
+        // Timeout during URL discovery returns 503 JSON error envelope instead of 500.
+        using var timeoutBody = Json("""{"mode":"url","url":"https://timeout.example.org/links"}""");
+        using var timeoutResp = await stubClient.PostAsync(new Uri("/api/ops/explore/discover", UriKind.Relative), timeoutBody, TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, timeoutResp.StatusCode);
+        Assert.Contains("Timed out", (string?)JsonNode.Parse(await timeoutResp.Content.ReadAsStringAsync(TestContext.Current.CancellationToken))!["error"], StringComparison.OrdinalIgnoreCase);
     }
 
     private static ByteArrayContent Json(string body)

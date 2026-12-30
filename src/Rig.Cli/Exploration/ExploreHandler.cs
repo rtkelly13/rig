@@ -446,8 +446,20 @@ internal sealed class ExploreHandler(ExploreHost host, TextWriter output, TextWr
     public Task<int> HandleAsync(ExploreCommand.DiscoverCommand command, CliContext context) =>
         GuardedAsync(async () =>
         {
-            var hasVault = !string.IsNullOrWhiteSpace(command.VaultPath);
-            var hasUrl = !string.IsNullOrWhiteSpace(command.FromUrl);
+            var hasVault = command.VaultPath is not null;
+            if (hasVault && string.IsNullOrWhiteSpace(command.VaultPath))
+            {
+                await error.WriteLineAsync("rig explore discover: --vault must not be blank.").ConfigureAwait(false);
+                return (int)ExitCode.Error;
+            }
+
+            var hasUrl = command.FromUrl is not null;
+            if (hasUrl && string.IsNullOrWhiteSpace(command.FromUrl))
+            {
+                await error.WriteLineAsync("rig explore discover: --from-url must not be blank.").ConfigureAwait(false);
+                return (int)ExitCode.Error;
+            }
+
             var modeCount = (hasVault ? 1 : 0) + (command.FromExplored ? 1 : 0) + (hasUrl ? 1 : 0);
             if (modeCount > 1)
             {
@@ -484,8 +496,8 @@ internal sealed class ExploreHandler(ExploreHost host, TextWriter output, TextWr
                 Limit: command.Limit,
                 IncludePlatforms: command.IncludePlatforms);
 
-            var http = host.DiscoverHttp ?? host.SyncHttp;
-            using var fallbackHttp = http is null ? new HttpClient { Timeout = Timeout.InfiniteTimeSpan } : null;
+            var http = host.DiscoverHttp;
+            using var fallbackHttp = http is null ? ExplorationDiscovery.CreateSafeHttpClient() : null;
             var discovery = new ExplorationDiscovery(http ?? fallbackHttp!);
 
             VaultVisitedImportResult? importResult = null;
@@ -632,7 +644,7 @@ internal sealed class ExploreHandler(ExploreHost host, TextWriter output, TextWr
         {
             return await run().ConfigureAwait(false);
         }
-        catch (Exception failure) when (failure is ArgumentException or FileNotFoundException or DirectoryNotFoundException or JsonInputException or SqliteException or IOException or UnauthorizedAccessException or HttpRequestException or TaskCanceledException)
+        catch (Exception failure) when (failure is ArgumentException or FileNotFoundException or DirectoryNotFoundException or JsonInputException or SqliteException or IOException or UnauthorizedAccessException or HttpRequestException or TaskCanceledException or TimeoutException)
         {
             await error.WriteLineAsync($"rig explore: {failure.Message}").ConfigureAwait(false);
             return (int)ExitCode.Error;

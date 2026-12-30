@@ -53,10 +53,20 @@ public sealed class ExplorationStore
 
     /// <summary>
     /// Inserts up to <paramref name="maxPropose"/> proposed sources in a disabled (paused) state for human review.
-    /// Strictly skips any proposal whose <c>id</c>, normalized <c>url</c>, or normalized host already exists in
+    /// Strictly skips any proposal whose <c>id</c>, normalized <c>url</c>, or original website host already exists in
     /// <c>exploration_sources</c> (including tombstoned rows where <c>deleted_at IS NOT NULL</c>).
     /// </summary>
     public IReadOnlyList<string> ProposeSources(IReadOnlyList<ExplorationSourceInput> proposals, int maxPropose = 5)
+    {
+        ArgumentNullException.ThrowIfNull(proposals);
+        return ProposeSources([.. proposals.Select(source => new ExplorationSourceProposal(source))], maxPropose);
+    }
+
+    /// <summary>
+    /// Inserts up to <paramref name="maxPropose"/> proposed sources in a disabled (paused) state for human review,
+    /// deduplicating hosts by each proposal's original website host rather than a shared external feed host.
+    /// </summary>
+    public IReadOnlyList<string> ProposeSources(IReadOnlyList<ExplorationSourceProposal> proposals, int maxPropose = 5)
     {
         ArgumentNullException.ThrowIfNull(proposals);
         if (maxPropose is < 1 or > 100)
@@ -89,13 +99,14 @@ public sealed class ExplorationStore
             }
         }
 
-        foreach (var entry in proposals)
+        foreach (var proposal in proposals)
         {
             if (addedIds.Count >= maxPropose)
             {
                 break;
             }
 
+            var entry = proposal.Source;
             var name = entry.Name?.Trim() ?? string.Empty;
             if (name.Length == 0)
             {
@@ -112,9 +123,20 @@ public sealed class ExplorationStore
                 continue;
             }
 
-            var host = StripWww(ExplorationVocabulary.ExtractHost(normalizedUrl));
-            var id = ExplorationVocabulary.NormalizeId(entry.Id, name);
-            if (knownIds.Contains(id) || knownUrls.Contains(normalizedUrl) || knownHosts.Contains(host))
+            var dedupHost = !string.IsNullOrWhiteSpace(proposal.CandidateHost)
+                ? StripWww(proposal.CandidateHost)
+                : StripWww(ExplorationVocabulary.ExtractHost(normalizedUrl));
+            string id;
+            try
+            {
+                id = ExplorationVocabulary.NormalizeId(entry.Id, name);
+            }
+            catch (ArgumentException)
+            {
+                continue;
+            }
+
+            if (knownIds.Contains(id) || knownUrls.Contains(normalizedUrl) || knownHosts.Contains(dedupHost))
             {
                 continue;
             }
@@ -147,7 +169,7 @@ public sealed class ExplorationStore
 
             knownIds.Add(id);
             knownUrls.Add(normalizedUrl);
-            knownHosts.Add(host);
+            knownHosts.Add(dedupHost);
             addedIds.Add(id);
         }
 

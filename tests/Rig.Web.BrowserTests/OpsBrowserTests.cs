@@ -172,7 +172,8 @@ public sealed class OpsBrowserTests(BrowserFixture fixture) : BrowserTest(fixtur
                           "rationale": "4 explored URL(s), 6 total visit(s)",
                           "feed_url": "https://jvns.ca/atom.xml",
                           "feed_detected": true,
-                          "http_status": 200
+                          "http_status": 200,
+                          "suggested_id": "jvns_ca"
                         },
                         {
                           "host": "rachelbythebay.com",
@@ -187,7 +188,8 @@ public sealed class OpsBrowserTests(BrowserFixture fixture) : BrowserTest(fixtur
                           "rationale": "2 explored URL(s), 2 total visit(s)",
                           "feed_url": null,
                           "feed_detected": false,
-                          "http_status": 200
+                          "http_status": 200,
+                          "suggested_id": "rachelbythebay_com"
                         }
                       ],
                       "proposed_ids": [],
@@ -344,8 +346,8 @@ public sealed class OpsBrowserTests(BrowserFixture fixture) : BrowserTest(fixtur
         await Expect(Page.Text("Added Rachel by the Bay (paused)")).ToBeVisibleAsync();
         Assert.Equal(
             [
-                ("jvns-ca", "Julia Evans", "https://jvns.ca/atom.xml", true, true),
-                ("rachelbythebay-com", "Rachel by the Bay", "https://rachelbythebay.com", false, true),
+                ("jvns_ca", "Julia Evans", "https://jvns.ca/atom.xml", true, true),
+                ("rachelbythebay_com", "Rachel by the Bay", "https://rachelbythebay.com", false, true),
             ],
             _exploreAdded);
     }

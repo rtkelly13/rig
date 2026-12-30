@@ -26,13 +26,15 @@ public sealed class RigWebHost : IAsyncDisposable
 {
     private readonly WebApplication _app;
     private readonly OpsRoutes? _ownedOps;
-    private readonly HttpClient? _ownedExploreHttp;
+    private readonly HttpClient? _ownedExploreSyncHttp;
+    private readonly HttpClient? _ownedExploreDiscoverHttp;
 
-    private RigWebHost(WebApplication app, OpsRoutes? ownedOps, HttpClient? ownedExploreHttp)
+    private RigWebHost(WebApplication app, OpsRoutes? ownedOps, HttpClient? ownedExploreSyncHttp, HttpClient? ownedExploreDiscoverHttp)
     {
         _app = app;
         _ownedOps = ownedOps;
-        _ownedExploreHttp = ownedExploreHttp;
+        _ownedExploreSyncHttp = ownedExploreSyncHttp;
+        _ownedExploreDiscoverHttp = ownedExploreDiscoverHttp;
     }
 
     /// <summary>
@@ -113,9 +115,9 @@ public sealed class RigWebHost : IAsyncDisposable
         var owned = routes is null
             ? await OpsRoutes.ForSettingsAsync(settings, cancellationToken).ConfigureAwait(false)
             : null;
-        var ownedExploreHttp = exploreHttp is null ? new HttpClient { Timeout = TimeSpan.FromSeconds(30) } : null;
-        var activeExploreHttp = exploreHttp ?? ownedExploreHttp!;
-        var host = new RigWebHost(app, owned, ownedExploreHttp);
+        var ownedExploreSyncHttp = exploreHttp is null ? new HttpClient { Timeout = TimeSpan.FromSeconds(30) } : null;
+        var ownedExploreDiscoverHttp = exploreHttp is null ? ExplorationDiscovery.CreateSafeHttpClient() : null;
+        var host = new RigWebHost(app, owned, ownedExploreSyncHttp, ownedExploreDiscoverHttp);
         app.UseRouting();
         HostRoutes.Map(app, settings, () => host.Address.Port);
         FrontendRoutes.Map(app, settings);
@@ -133,9 +135,9 @@ public sealed class RigWebHost : IAsyncDisposable
             app,
             new ExplorationStore(settings.DbPath, TimeProvider.System),
             exploreCatalog,
-            new ExplorationSyncClient(activeExploreHttp, TimeProvider.System),
+            new ExplorationSyncClient(exploreHttp ?? ownedExploreSyncHttp!, TimeProvider.System),
             TimeProvider.System,
-            new ExplorationDiscovery(activeExploreHttp));
+            new ExplorationDiscovery(exploreHttp ?? ownedExploreDiscoverHttp!));
         C4Routes.Map(app, settings);
         return host;
     }
@@ -152,7 +154,8 @@ public sealed class RigWebHost : IAsyncDisposable
     /// <inheritdoc/>
     public async ValueTask DisposeAsync()
     {
-        _ownedExploreHttp?.Dispose();
+        _ownedExploreSyncHttp?.Dispose();
+        _ownedExploreDiscoverHttp?.Dispose();
         _ownedOps?.Dispose();
         await _app.DisposeAsync().ConfigureAwait(false);
     }
