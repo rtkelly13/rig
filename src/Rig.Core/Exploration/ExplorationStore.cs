@@ -546,6 +546,7 @@ public sealed class ExplorationStore
     {
         ArgumentNullException.ThrowIfNull(request);
         var normalized = ExplorationVocabulary.NormalizeHttpUrl(request.RawUrl);
+        var normalizedWithPort = ExplorationVocabulary.NormalizeOptionalHttpUrl(request.RawUrl);
         var host = ExplorationVocabulary.ExtractHost(normalized);
         var verdict = ExplorationVocabulary.NormalizeOptionalVerdict(request.Verdict);
         var now = _clock.GetUtcNow();
@@ -563,7 +564,7 @@ public sealed class ExplorationStore
 
         var matchedSource = !string.IsNullOrWhiteSpace(request.SourceId)
             ? ReadSourceById(connection, request.SourceId.Trim().ToLowerInvariant(), tx)
-            : ReadSourceByUrl(connection, normalized, tx);
+            : ReadSourceByUrl(connection, normalized, normalizedWithPort, tx);
         var effectiveSourceId = !string.IsNullOrWhiteSpace(request.SourceId)
             ? request.SourceId.Trim().ToLowerInvariant()
             : matchedSource?.Id ?? existing?.SourceId;
@@ -1493,7 +1494,11 @@ public sealed class ExplorationStore
         return reader.Read() ? ReadSource(reader) : null;
     }
 
-    private static ExplorationSource? ReadSourceByUrl(SqliteConnection connection, string normalizedUrl, SqliteTransaction? tx = null)
+    private static ExplorationSource? ReadSourceByUrl(
+        SqliteConnection connection,
+        string normalizedUrl,
+        string? normalizedWithPort = null,
+        SqliteTransaction? tx = null)
     {
         using var command = connection.CreateCommand();
         command.Transaction = tx;
@@ -1501,11 +1506,17 @@ public sealed class ExplorationStore
             SELECT id, name, url, kind, cadence, schedule_cron, timezone, priority, max_items,
                    enabled, topics, notes, last_checked_at, next_check_at, updated_at, deleted_at, machine_url
             FROM exploration_sources
-            WHERE (url = $url OR machine_url = $url) AND deleted_at IS NULL
-            ORDER BY CASE WHEN url = $url THEN 0 ELSE 1 END, id ASC
+            WHERE (url = $url OR machine_url = $url OR ($machine_url IS NOT NULL AND machine_url = $machine_url))
+              AND deleted_at IS NULL
+            ORDER BY CASE
+                WHEN url = $url THEN 0
+                WHEN $machine_url IS NOT NULL AND machine_url = $machine_url THEN 1
+                ELSE 2
+            END, id ASC
             LIMIT 1
             """;
         command.Parameters.AddWithValue("$url", normalizedUrl);
+        command.Parameters.AddWithValue("$machine_url", (object?)normalizedWithPort ?? DBNull.Value);
         using var reader = command.ExecuteReader();
         return reader.Read() ? ReadSource(reader) : null;
     }

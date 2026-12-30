@@ -681,6 +681,24 @@ public sealed class ExplorationStoreTests : IDisposable
         Assert.NotNull(checkedSource.LastCheckedAt);
         Assert.NotNull(checkedSource.NextCheckAt);
 
+        // Non-default port on machine_url is preserved (while still stripping trailing slash and tracking params)
+        // and matched when recording a visit against the endpoint URL.
+        var portSource = Store.UpsertSource(new ExplorationSourceInput(
+            Id: "custom-port",
+            Name: "Custom Port Feed",
+            Url: "https://feeds.example.com/",
+            Kind: "feed",
+            Cadence: "daily",
+            MachineUrl: "https://feeds.example.com:8443/rss/?utm_source=agent"));
+        Assert.Equal("https://feeds.example.com", portSource.Url);
+        Assert.Equal("https://feeds.example.com:8443/rss", portSource.MachineUrl);
+        Assert.Equal("https://feeds.example.com:8443/rss", portSource.EffectiveFetchUrl);
+
+        var portVisit = Store.RecordVisit(new RecordVisitRequest("https://feeds.example.com:8443/rss", RecheckPolicy: "daily", Verdict: "feed"));
+        Assert.Equal("custom-port", portVisit.SourceId);
+        Assert.NotNull(Store.GetSource("custom-port")!.LastCheckedAt);
+        Assert.NotNull(Store.GetSource("custom-port")!.NextCheckAt);
+
         // Updating machine_url to whitespace clears it to null and EffectiveFetchUrl falls back to Url.
         var cleared = Store.UpsertSource(new ExplorationSourceInput(
             Id: "fowler",

@@ -102,12 +102,25 @@ public static partial class ExplorationVocabulary
             : throw new ArgumentException($"Expected an http or https URL: {rawUrl}", nameof(rawUrl));
     }
 
-    /// <summary>Normalizes an optional HTTP(S) URL, returning null when null or whitespace.</summary>
+    /// <summary>
+    /// Normalizes an optional HTTP(S) machine/endpoint URL while preserving explicit non-default ports,
+    /// returning null when null or whitespace.
+    /// </summary>
     /// <exception cref="ArgumentException">The URL is non-empty and malformed or not HTTP(S).</exception>
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1054", Justification = "URLs are kept as text; System.Uri validates them.")]
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1055", Justification = "URLs are kept as text; System.Uri validates them.")]
-    public static string? NormalizeOptionalHttpUrl(string? rawUrl) =>
-        string.IsNullOrWhiteSpace(rawUrl) ? null : NormalizeHttpUrl(rawUrl);
+    public static string? NormalizeOptionalHttpUrl(string? rawUrl)
+    {
+        if (string.IsNullOrWhiteSpace(rawUrl))
+        {
+            return null;
+        }
+
+        var normalized = UrlNormalization.TryNormalizeWithPort(rawUrl.Trim());
+        return normalized.Length > 0 && UrlNormalization.IsHttp(normalized)
+            ? normalized
+            : throw new ArgumentException($"Expected an http or https URL: {rawUrl}", nameof(rawUrl));
+    }
 
     /// <summary>Validates and normalizes a sync peer base URL (HTTP/HTTPS, trimming trailing slashes).</summary>
     /// <exception cref="ArgumentException">The peer URL is empty, malformed, not HTTP(S), or contains a query/fragment/userinfo.</exception>

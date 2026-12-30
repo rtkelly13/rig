@@ -784,7 +784,7 @@ public sealed partial class ExplorationDiscovery
             var machineUrl = candidate.FeedDetected && !string.IsNullOrWhiteSpace(candidate.FeedUrl)
                 ? candidate.FeedUrl
                 : null;
-            var normalizedMachineUrl = machineUrl is not null ? TryNormalizeCleanUrl(machineUrl) : null;
+            var normalizedMachineUrl = machineUrl is not null ? TryNormalizeCleanUrlWithPort(machineUrl) : null;
             if (normalizedMachineUrl is not null && knownUrls.Contains(normalizedMachineUrl))
             {
                 continue;
@@ -1551,6 +1551,18 @@ public sealed partial class ExplorationDiscovery
         }
 
         var normalized = UrlNormalization.TryNormalize(cleaned);
+        return normalized.Length > 0 && UrlNormalization.IsHttp(normalized) ? normalized : null;
+    }
+
+    private static string? TryNormalizeCleanUrlWithPort(string raw)
+    {
+        var cleaned = TrimTrailingUrlPunctuation(raw.Trim());
+        if (cleaned.Length == 0)
+        {
+            return null;
+        }
+
+        var normalized = UrlNormalization.TryNormalizeWithPort(cleaned);
         return normalized.Length > 0 && UrlNormalization.IsHttp(normalized) ? normalized : null;
     }
 
