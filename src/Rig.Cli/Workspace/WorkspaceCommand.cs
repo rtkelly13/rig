@@ -19,7 +19,14 @@ namespace Rig.Cli.Workspace;
 /// <param name="Home">The home folder, which holds the repository name cache.</param>
 /// <param name="ManagedProjectsFile">The rig checkout's <c>config/managed-projects.json</c>, the default <c>--config</c>.</param>
 /// <param name="MachineConfigFile">This machine's <c>~/.workspace/config.json</c>, naming the projects it skips.</param>
-internal sealed record WorkspaceHost(string PersonalDir, string ScopesFile, string Home, string ManagedProjectsFile, string MachineConfigFile);
+/// <param name="DbPath">Optional path to <c>rig.db</c>, used to read this machine's role.</param>
+internal sealed record WorkspaceHost(
+    string PersonalDir,
+    string ScopesFile,
+    string Home,
+    string ManagedProjectsFile,
+    string MachineConfigFile,
+    string? DbPath = null);
 
 /// <summary>The options <c>workspace gitignore audit</c> and <c>sync</c> share.</summary>
 /// <param name="Root">The estate root, when not the personal folder.</param>

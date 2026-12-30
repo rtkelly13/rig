@@ -39,8 +39,10 @@ public static partial class VaultYaml
     private const string MapTag = "tag:yaml.org,2002:map";
 
     /// <summary>The value of the single YAML document in <paramref name="text"/>, or <see langword="null"/> when it holds none.</summary>
+    /// <param name="text">The YAML document text.</param>
+    /// <param name="rejectDuplicateKeys">When true, repeated mapping keys throw <see cref="VaultYamlException"/> instead of keeping the last value.</param>
     /// <exception cref="VaultYamlException">The text is not a loadable YAML document.</exception>
-    public static YamlValue? Load(string text)
+    public static YamlValue? Load(string text, bool rejectDuplicateKeys = false)
     {
         ArgumentNullException.ThrowIfNull(text);
         try
@@ -54,7 +56,7 @@ public static partial class VaultYaml
             }
 
             _ = parser.MoveNext();
-            var value = Build(parser, new Dictionary<string, YamlValue>(StringComparer.Ordinal));
+            var value = Build(parser, new Dictionary<string, YamlValue>(StringComparer.Ordinal), rejectDuplicateKeys);
             _ = parser.MoveNext();
             _ = parser.MoveNext();
             return parser.Current is StreamEnd ? value : throw new VaultYamlException("expected a single document in the stream");
@@ -66,7 +68,7 @@ public static partial class VaultYaml
     }
 
     // Reads the node the parser stands on and leaves it on the node's last event.
-    private static YamlValue Build(Parser parser, Dictionary<string, YamlValue> anchors)
+    private static YamlValue Build(Parser parser, Dictionary<string, YamlValue> anchors, bool rejectDuplicateKeys)
     {
         var start = parser.Current ?? throw new VaultYamlException("unexpected end of stream");
         if (start is AnchorAlias alias)
@@ -84,8 +86,8 @@ public static partial class VaultYaml
         var value = start switch
         {
             Scalar scalar => Resolve(scalar),
-            SequenceStart => CheckTag(tag, SeqTag, new YamlList(Items(parser, anchors))),
-            _ => CheckTag(tag, MapTag, new YamlMap(Entries(parser, anchors))),
+            SequenceStart => CheckTag(tag, SeqTag, new YamlList(Items(parser, anchors, rejectDuplicateKeys))),
+            _ => CheckTag(tag, MapTag, new YamlMap(Entries(parser, anchors, rejectDuplicateKeys))),
         };
         if (!anchor.IsEmpty)
         {
@@ -98,26 +100,27 @@ public static partial class VaultYaml
     private static YamlValue CheckTag(TagName tag, string expected, YamlValue value) =>
         tag.IsEmpty || tag.Value == expected ? value : throw new VaultYamlException($"unsupported tag {tag.Value}");
 
-    private static List<YamlValue> Items(Parser parser, Dictionary<string, YamlValue> anchors)
+    private static List<YamlValue> Items(Parser parser, Dictionary<string, YamlValue> anchors, bool rejectDuplicateKeys)
     {
         var items = new List<YamlValue>();
         while (parser.MoveNext() && parser.Current is not SequenceEnd)
         {
-            items.Add(Build(parser, anchors));
+            items.Add(Build(parser, anchors, rejectDuplicateKeys));
         }
 
         return items;
     }
 
-    // Keys stay unique, a repeated one keeping its first place and its last value; `<<` merges the mappings it names in
-    // behind the keys written out.
-    private static List<KeyValuePair<YamlValue, YamlValue>> Entries(Parser parser, Dictionary<string, YamlValue> anchors)
+    // Keys stay unique, a repeated one keeping its first place and its last value (or throwing when rejectDuplicateKeys
+    // is set); `<<` merges the mappings it names in behind the keys written out.
+    private static List<KeyValuePair<YamlValue, YamlValue>> Entries(Parser parser, Dictionary<string, YamlValue> anchors, bool rejectDuplicateKeys)
     {
         var entries = new List<KeyValuePair<YamlValue, YamlValue>>();
         var merged = new List<YamlMap>();
         while (parser.MoveNext() && parser.Current is not MappingEnd)
         {
-            var key = Build(parser, anchors);
+            var keyAt = parser.Current?.Start ?? default;
+            var key = Build(parser, anchors, rejectDuplicateKeys);
             if (key is YamlList or YamlMap)
             {
                 throw new VaultYamlException("found unhashable key");
@@ -125,7 +128,7 @@ public static partial class VaultYaml
 
             _ = parser.MoveNext();
             var valueAt = parser.Current?.Start ?? default;
-            var value = Build(parser, anchors);
+            var value = Build(parser, anchors, rejectDuplicateKeys);
             if (key == new YamlString("<<"))
             {
                 merged.AddRange(value switch
@@ -137,12 +140,12 @@ public static partial class VaultYaml
                 continue;
             }
 
-            Put(entries, key, value, replace: true);
+            Put(entries, key, value, replace: true, rejectDuplicateKeys, keyAt);
         }
 
         foreach (var entry in merged.SelectMany(map => map.Entries))
         {
-            Put(entries, entry.Key, entry.Value, replace: false);
+            Put(entries, entry.Key, entry.Value, replace: false, rejectDuplicateKeys: false, default);
         }
 
         return entries;
@@ -150,12 +153,17 @@ public static partial class VaultYaml
 
     private static string Where(Mark at) => $"line {at.Line}, column {at.Column}";
 
-    private static void Put(List<KeyValuePair<YamlValue, YamlValue>> entries, YamlValue key, YamlValue value, bool replace)
+    private static void Put(List<KeyValuePair<YamlValue, YamlValue>> entries, YamlValue key, YamlValue value, bool replace, bool rejectDuplicateKeys, Mark keyAt)
     {
         var at = entries.FindIndex(entry => entry.Key.Equals(key));
         if (at < 0)
         {
             entries.Add(new(key, value));
+        }
+        else if (rejectDuplicateKeys)
+        {
+            var label = key is YamlString text ? text.Text : key is YamlScalar scalar ? scalar.Rendered : "null";
+            throw new VaultYamlException($"duplicate key '{label}' at {Where(keyAt)}");
         }
         else if (replace)
         {
