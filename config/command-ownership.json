@@ -70,6 +70,8 @@
     {"Id": "cs-raw-alias:agent --models","Capability": "models","Owner": "cs:models","Platforms": ["linux","macos","windows"],"AliasTo": "cs:models"},
     {"Id": "cs-raw-alias:agent models","Capability": "models","Owner": "cs:models","Platforms": ["linux","macos","windows"],"AliasTo": "cs:models"},
     {"Id": "cs:agent","Capability": "agent","Owner": "cs:agent","Platforms": ["linux","macos","windows"],"AliasTo": null},
+    {"Id": "cs:bots","Capability": "bots","Owner": "cs:bots","Platforms": ["linux","macos","windows"],"AliasTo": null},
+    {"Id": "cs:bots diagram","Capability": "bots diagram","Owner": "cs:bots diagram","Platforms": ["linux","macos","windows"],"AliasTo": null},
     {"Id": "cs:browser","Capability": "browser","Owner": "cs:browser","Platforms": ["linux","macos","windows"],"AliasTo": null},
     {"Id": "cs:browser profiles","Capability": "browser profiles","Owner": "cs:browser profiles","Platforms": ["linux","macos","windows"],"AliasTo": null},
     {"Id": "cs:browser setup","Capability": "browser setup","Owner": "cs:browser setup","Platforms": ["linux","macos","windows"],"AliasTo": null},
