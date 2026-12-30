@@ -8,6 +8,7 @@ using Rig.Core.Orca;
 using Rig.Core.Packages;
 using Rig.Core.Processes;
 using Rig.Core.Roots;
+using Rig.Core.Storage;
 using Rig.Core.Text;
 using Rig.Core.Workspace;
 
@@ -42,7 +43,8 @@ internal sealed class OrcaCommand(WorkspaceHost host, OrcaHost orca, IProc proc,
     /// <summary>The <c>orca</c> group.</summary>
     public Command Build()
     {
-        var group = new Command("orca", "Manage Orca workspace configuration (agent flags, repos, hooks, base refs, colors).");
+        var group = new Command("orca", "Manage Orca workspace configuration (agent flags, repos, hooks, base refs, colors, automations).");
+        group.Subcommands.Add(Automations());
         group.Subcommands.Add(Doctor());
         group.Subcommands.Add(Sync());
         group.Subcommands.Add(LostTabs());
@@ -54,6 +56,39 @@ internal sealed class OrcaCommand(WorkspaceHost host, OrcaHost orca, IProc proc,
     private static Option<string?> RootOption() => new("--root") { Description = "Estate root holding the managed projects" };
 
     private static Option<string?> OrcaDataOption() => new("--orca-data") { Description = OrcaDataHelp };
+
+    private Command Automations()
+    {
+        var apply = new Option<bool>("--apply") { Description = "Apply planned changes (default is dry-run)" };
+        var dir = new Option<string?>("--dir") { Description = "Path to automations Markdown directory (default: config/automations)" };
+        var root = RootOption();
+        var role = new Option<string?>("--role") { Description = "Override machine role (personal or factory); defaults to rig.db" };
+        var os = new Option<string?>("--os") { Description = "Override target OS (macos, linux, or windows); defaults to current host OS" };
+        var name = new Option<string?>("--name") { Description = "Sync only the named automation" };
+        var environment = new Option<string?>("--environment") { Description = "Paired remote Orca selector (e.g. 100.66.13.122)" };
+        var orcaData = OrcaDataOption();
+        var json = new Option<bool>("--json") { Description = "Output actions as JSON" };
+        var automations = new Command(
+            "automations",
+            "Reconcile Orca scheduled automations against source-controlled Markdown files in config/automations/*.md. "
+            + "Exits 3 when Orca is not running, 1 on any error or invalid spec.")
+        {
+            apply, dir, root, role, os, name, environment, orcaData, json,
+        };
+        automations.SetAction((parsed, cancellationToken) => AutomationsAsync(
+            new AutomationsArgs(
+                parsed.GetValue(apply),
+                parsed.GetValue(dir),
+                parsed.GetValue(root),
+                parsed.GetValue(role),
+                parsed.GetValue(os),
+                parsed.GetValue(name),
+                parsed.GetValue(environment),
+                parsed.GetValue(orcaData),
+                parsed.GetValue(json)),
+            cancellationToken));
+        return automations;
+    }
 
     private Command Doctor()
     {
@@ -178,23 +213,38 @@ internal sealed class OrcaCommand(WorkspaceHost host, OrcaHost orca, IProc proc,
             actions.AddRange(await OrcaSync.SyncAgentLaunchAsync(policy, snapshot, args.Apply, live, cancellationToken).ConfigureAwait(false));
         }
 
+        var cli = new OrcaCliRunner(proc, userData);
         var retired = Projects().Where(spec => !spec.Enabled).Select(spec => spec.Name).ToHashSet(StringComparer.Ordinal);
         actions.AddRange(await OrcaSync.SyncReposAsync(
-            policy, snapshot, Paths(args.Root), args.Apply, args.Repo, new OrcaCliRunner(proc, userData), live, retired, cancellationToken).ConfigureAwait(false));
+            policy, snapshot, Paths(args.Root), args.Apply, args.Repo, cli, live, retired, cancellationToken).ConfigureAwait(false));
+
+        if (args.Repo is null)
+        {
+            var automationsDir = Path.Join(Path.GetDirectoryName(policyPath) ?? string.Empty, OrcaAutomationsLoader.DirectoryName);
+            if (Directory.Exists(automationsDir))
+            {
+                try
+                {
+                    var specs = OrcaAutomationsLoader.LoadDirectory(automationsDir);
+                    actions.AddRange(await OrcaAutomationsSync.SyncAsync(
+                        specs,
+                        AutomationsCodeRoot(args.Root),
+                        CurrentMachineRole(),
+                        OrcaAutomationsSync.OsName(orca.Locations.Os),
+                        args.Apply,
+                        cli,
+                        cancellationToken).ConfigureAwait(false));
+                }
+                catch (InvalidDataException e)
+                {
+                    actions.Add(new SyncAction("automations", "error", "config", string.Empty, string.Empty, false, e.Message));
+                }
+            }
+        }
 
         if (args.Json)
         {
-            var rows = new JsonArray([.. actions.Select(a => (JsonNode)new JsonObject
-            {
-                ["repo"] = a.Repo,
-                ["action"] = a.Action,
-                ["field"] = a.Field,
-                ["old_value"] = a.OldValue,
-                ["new_value"] = a.NewValue,
-                ["applied"] = a.Applied,
-                ["detail"] = a.Detail,
-            })]);
-            await output.WriteLineAsync(rows.ToJsonString(JsonOutputOptions.Indented), cancellationToken).ConfigureAwait(false);
+            await WriteActionsJsonAsync(actions, cancellationToken).ConfigureAwait(false);
         }
         else if (actions.Count == 0)
         {
@@ -204,22 +254,178 @@ internal sealed class OrcaCommand(WorkspaceHost host, OrcaHost orca, IProc proc,
         else
         {
             var mode = args.Apply ? "APPLIED" : "DRY-RUN (pass --apply to execute)";
-            var table = new TextTable(
-                $"Orca Sync vs {Path.GetFileName(policyPath)} ({mode})",
-                [("Repo", false), ("Action", false), ("Field", false), ("Current", false), ("Target", false), ("Status", false)]);
-            foreach (var a in actions)
-            {
-                _ = table.Add(a.Repo, a.Action, a.Field, OrNone(a.OldValue), OrNone(a.NewValue), StatusOf(a));
-                if (a.Detail.Length > 0 && !a.Applied && a.Detail != "planned")
-                {
-                    _ = table.Add(string.Empty, string.Empty, string.Empty, string.Empty, string.Empty, a.Detail);
-                }
-            }
-
-            await output.WriteAsync(table.Render(), cancellationToken).ConfigureAwait(false);
+            await WriteActionsTableAsync($"Orca Sync vs {Path.GetFileName(policyPath)} ({mode})", "Repo", actions, cancellationToken).ConfigureAwait(false);
         }
 
         return actions.Any(a => a.Action == "error") ? 1 : 0;
+    }
+
+    private async Task<int> AutomationsAsync(AutomationsArgs args, CancellationToken cancellationToken)
+    {
+        if (!TryParseRoleOverride(args.Role, out var roleOverride))
+        {
+            await orca.Error.WriteLineAsync($"Invalid --role \"{args.Role}\": expected personal or factory.", cancellationToken).ConfigureAwait(false);
+            return 1;
+        }
+
+        if (!TryParseOsOverride(args.Os, out var osOverride))
+        {
+            await orca.Error.WriteLineAsync($"Invalid --os \"{args.Os}\": expected macos, linux, or windows.", cancellationToken).ConfigureAwait(false);
+            return 1;
+        }
+
+        var automationsDir = string.IsNullOrWhiteSpace(args.Dir)
+            ? Path.Join(Path.GetDirectoryName(host.ManagedProjectsFile) ?? string.Empty, OrcaAutomationsLoader.DirectoryName)
+            : Path.GetFullPath(args.Dir);
+
+        IReadOnlyList<OrcaAutomationSpec> specs;
+        try
+        {
+            specs = OrcaAutomationsLoader.LoadDirectory(automationsDir);
+        }
+        catch (Exception e) when (e is InvalidDataException or IOException)
+        {
+            await orca.Error.WriteLineAsync(e.Message, cancellationToken).ConfigureAwait(false);
+            return 1;
+        }
+
+        var userData = orca.Locations.UserData(args.OrcaData);
+        if (string.IsNullOrWhiteSpace(args.Environment))
+        {
+            var live = new OrcaLive(OrcaLive.TryConnect(orca.Locations.RuntimeMetadata(userData), orca.Exchange));
+            if (await live.LaunchArgsAsync(cancellationToken).ConfigureAwait(false) is null)
+            {
+                await orca.Error.WriteLineAsync("Orca is not running, so there is nothing to sync; retry once it starts.", cancellationToken).ConfigureAwait(false);
+                return Unavailable;
+            }
+        }
+
+        var machineRole = roleOverride ?? CurrentMachineRole();
+        var currentOs = osOverride ?? OrcaAutomationsSync.OsName(orca.Locations.Os);
+        var actions = await OrcaAutomationsSync.SyncAsync(
+            specs,
+            AutomationsCodeRoot(args.Root),
+            machineRole,
+            currentOs,
+            args.Apply,
+            new OrcaCliRunner(proc, userData),
+            cancellationToken,
+            args.Name,
+            args.Environment).ConfigureAwait(false);
+
+        if (args.Json)
+        {
+            await WriteActionsJsonAsync(actions, cancellationToken).ConfigureAwait(false);
+        }
+        else if (actions.Count == 0)
+        {
+            await output.WriteLineAsync("All Orca automations are in sync.", cancellationToken).ConfigureAwait(false);
+            return 0;
+        }
+        else
+        {
+            var mode = args.Apply ? "APPLIED" : "DRY-RUN (pass --apply to execute)";
+            await WriteActionsTableAsync($"Orca Automations vs {Path.GetFileName(automationsDir)} ({mode})", "Automation", actions, cancellationToken).ConfigureAwait(false);
+        }
+
+        return actions.Any(a => a.Action == "error") ? 1 : 0;
+    }
+
+    private Task WriteActionsJsonAsync(IReadOnlyList<SyncAction> actions, CancellationToken cancellationToken)
+    {
+        var rows = new JsonArray([.. actions.Select(a => (JsonNode)new JsonObject
+        {
+            ["repo"] = a.Repo,
+            ["action"] = a.Action,
+            ["field"] = a.Field,
+            ["old_value"] = a.OldValue,
+            ["new_value"] = a.NewValue,
+            ["applied"] = a.Applied,
+            ["detail"] = a.Detail,
+        })]);
+        return output.WriteLineAsync(rows.ToJsonString(JsonOutputOptions.Indented), cancellationToken);
+    }
+
+    private Task WriteActionsTableAsync(string title, string subjectHeader, IReadOnlyList<SyncAction> actions, CancellationToken cancellationToken)
+    {
+        var table = new TextTable(
+            title,
+            [(subjectHeader, false), ("Action", false), ("Field", false), ("Current", false), ("Target", false), ("Status", false)]);
+        foreach (var a in actions)
+        {
+            _ = table.Add(a.Repo, a.Action, a.Field, OrNone(a.OldValue), OrNone(a.NewValue), StatusOf(a));
+            if (a.Detail.Length > 0 && !a.Applied && a.Detail != "planned")
+            {
+                _ = table.Add(string.Empty, string.Empty, string.Empty, string.Empty, string.Empty, a.Detail);
+            }
+        }
+
+        return output.WriteAsync(table.Render(), cancellationToken);
+    }
+
+    private MachineRole CurrentMachineRole() =>
+        LocalMachine.Effective(host.DbPath, MachineConfig.Load(host.Home, host.MachineConfigFile).Role, migrate: false);
+
+    private static bool TryParseRoleOverride(string? value, out MachineRole? role)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            role = null;
+            return true;
+        }
+
+        if (value.Equals("personal", StringComparison.OrdinalIgnoreCase))
+        {
+            role = MachineRole.Personal;
+            return true;
+        }
+
+        if (value.Equals("factory", StringComparison.OrdinalIgnoreCase))
+        {
+            role = MachineRole.Factory;
+            return true;
+        }
+
+        role = null;
+        return false;
+    }
+
+    private static bool TryParseOsOverride(string? value, out string? os)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            os = null;
+            return true;
+        }
+
+        var normalized = value.Trim().ToLowerInvariant();
+        if (normalized is "macos" or "linux" or "windows")
+        {
+            os = normalized;
+            return true;
+        }
+
+        os = null;
+        return false;
+    }
+
+    private string AutomationsCodeRoot(string? root)
+    {
+        if (string.IsNullOrWhiteSpace(root))
+        {
+            var personal = PathResolution.Resolve(host.PersonalDir);
+            return Path.GetDirectoryName(personal) ?? personal;
+        }
+
+        if (root.Length > 0 && root[0] == '/' && !root.StartsWith("//", StringComparison.Ordinal))
+        {
+            var posix = OrcaPaths.Posix(root);
+            var slash = posix.AsSpan().LastIndexOf('/');
+            return slash > 0 ? posix[..slash] : "/";
+        }
+
+        var estate = PathResolution.Resolve(root);
+        return Path.GetDirectoryName(estate) ?? estate;
     }
 
     private static string StatusOf(SyncAction action) =>
@@ -280,4 +486,15 @@ internal sealed class OrcaCommand(WorkspaceHost host, OrcaHost orca, IProc proc,
     }
 
     private sealed record SyncArgs(bool Apply, string? Config, string? Repo, string? Root, string? OrcaData, bool Json);
+
+    private sealed record AutomationsArgs(
+        bool Apply,
+        string? Dir,
+        string? Root,
+        string? Role,
+        string? Os,
+        string? Name,
+        string? Environment,
+        string? OrcaData,
+        bool Json);
 }

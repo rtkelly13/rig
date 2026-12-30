@@ -107,3 +107,36 @@ Those methods are Orca internals, not a published API. If a release changes
 them, or Orca is not running, the command fails with exit code 3 rather than guessing. When that
 happens, read the matching tag of the Orca source:
 `git clone https://github.com/stablyai/orca ~/code/external/orca`.
+
+## Scheduled automations (`config/automations/*.md`)
+
+Scheduled Orca automations are source-controlled as Markdown files with YAML
+frontmatter in `config/automations/` (`config/automations/README.md` documents
+the full frontmatter schema). Each file declares `name`, `role`
+(`personal` | `factory` | `any`), optional `os` (`macos`, `linux`, `windows`),
+`provider`, `schedule`, `timezone`, relative `repo` (resolved under the
+machine's code root), `workspace_mode` (`existing` | `new-per-run`), optional
+`setup`, `precheck`, `precheck_timeout`, `missed_run_grace_minutes`, and
+`reuse_session`; the Markdown body is the trimmed prompt.
+
+`rig workspace orca automations` reconciles live automations through the `orca
+automations` CLI (dry-run by default, `--apply` to create missing automations
+and edit only drifted fields):
+
+```bash
+rig workspace orca automations                                        # dry-run local host
+rig workspace orca automations --apply                                # apply changes
+rig workspace orca automations --name "Chrome Tab Triage" --json      # single automation
+rig workspace orca automations --environment 100.66.13.122 --role factory --os linux --root /home/ryank/Work/personal
+```
+
+- **Role and OS filtering**: defaults to this machine's role from `rig.db`
+  (`--role` overrides) and host OS (`--os` overrides). When the machine role is
+  unset, role-scoped automations are skipped with a `manual` reminder to run
+  `rig factory role set personal|factory`.
+- **Non-destructive**: live automations not declared for the current machine
+  are reported as `manual` (`unmanaged`) and are never deleted automatically.
+- **Included in daily sync**: `rig workspace orca sync` also reconciles
+  `config/automations/` when that directory exists beside `config/orca.json`
+  and `--repo` is not set.
+
