@@ -318,7 +318,7 @@ public sealed partial class ExplorationDiscovery
         var limit = ValidateLimit(effective.Limit);
 
         var scanRoot = ResolveVaultScanRoot(vaultRoot);
-        var knownHosts = ReadKnownSourceHosts(store);
+        var (knownHosts, knownUrls) = ReadKnownSources(store);
         var accumulators = new Dictionary<string, HostAccumulator>(StringComparer.Ordinal);
         var excludedExisting = new HashSet<string>(StringComparer.Ordinal);
         var excludedNoise = new HashSet<string>(StringComparer.Ordinal);
@@ -378,7 +378,7 @@ public sealed partial class ExplorationDiscovery
                     continue;
                 }
 
-                if (knownHosts.Contains(host))
+                if (knownHosts.Contains(host) || knownUrls.Contains(normalizedUrl))
                 {
                     excludedExisting.Add(host);
                     continue;
@@ -437,7 +437,7 @@ public sealed partial class ExplorationDiscovery
         var minMentions = ValidateMinMentions(effective.MinMentions ?? 1);
         var limit = ValidateLimit(effective.Limit);
 
-        var knownHosts = ReadKnownSourceHosts(store);
+        var (knownHosts, knownUrls) = ReadKnownSources(store);
         var allUrls = store.ListAllUrls();
         var groups = new Dictionary<string, ExploredHostAccumulator>(StringComparer.Ordinal);
         var excludedExisting = new HashSet<string>(StringComparer.Ordinal);
@@ -458,7 +458,7 @@ public sealed partial class ExplorationDiscovery
                 continue;
             }
 
-            if (knownHosts.Contains(host))
+            if (knownHosts.Contains(host) || knownUrls.Contains(item.NormalizedUrl))
             {
                 excludedExisting.Add(host);
                 continue;
@@ -542,7 +542,7 @@ public sealed partial class ExplorationDiscovery
             selfHosts.Add(NormalizeHost(finalUri.Host));
         }
 
-        var knownHosts = ReadKnownSourceHosts(store);
+        var (knownHosts, knownUrls) = ReadKnownSources(store);
         var accumulators = new Dictionary<string, HostAccumulator>(StringComparer.Ordinal);
         var excludedExisting = new HashSet<string>(StringComparer.Ordinal);
         var excludedNoise = new HashSet<string>(StringComparer.Ordinal);
@@ -563,7 +563,7 @@ public sealed partial class ExplorationDiscovery
                 continue;
             }
 
-            if (knownHosts.Contains(host))
+            if (knownHosts.Contains(host) || knownUrls.Contains(normalized))
             {
                 excludedExisting.Add(host);
                 continue;
@@ -765,7 +765,7 @@ public sealed partial class ExplorationDiscovery
             throw new ArgumentException("max_propose must be between 1 and 100.", nameof(maxPropose));
         }
 
-        var knownHosts = ReadKnownSourceHosts(store);
+        var (knownHosts, knownUrls) = ReadKnownSources(store);
         var proposals = new List<ExplorationSourceProposal>(candidates.Count);
         foreach (var candidate in candidates)
         {
@@ -775,10 +775,22 @@ public sealed partial class ExplorationDiscovery
                 continue;
             }
 
-            var targetUrl = candidate.FeedDetected && !string.IsNullOrWhiteSpace(candidate.FeedUrl)
+            var normalizedCandidateUrl = TryNormalizeExactHttpUrl(candidate.CandidateUrl);
+            if (normalizedCandidateUrl is not null && knownUrls.Contains(normalizedCandidateUrl))
+            {
+                continue;
+            }
+
+            var machineUrl = candidate.FeedDetected && !string.IsNullOrWhiteSpace(candidate.FeedUrl)
                 ? candidate.FeedUrl
-                : candidate.CandidateUrl;
-            var kind = candidate.FeedDetected ? "feed" : "blog";
+                : null;
+            var normalizedMachineUrl = TryNormalizeExactMachineUrl(machineUrl);
+            if (normalizedMachineUrl is not null && knownUrls.Contains(normalizedMachineUrl))
+            {
+                continue;
+            }
+
+            var kind = candidate.FeedDetected && machineUrl is not null ? "feed" : "blog";
             var id = !string.IsNullOrWhiteSpace(candidate.SuggestedId)
                 ? candidate.SuggestedId
                 : BuildSourceId(candidate.Host, candidate.DisplayName);
@@ -787,17 +799,58 @@ public sealed partial class ExplorationDiscovery
                 new ExplorationSourceInput(
                     Id: id,
                     Name: string.IsNullOrWhiteSpace(candidate.DisplayName) ? candidate.Host : candidate.DisplayName,
-                    Url: targetUrl,
+                    Url: candidate.CandidateUrl,
                     Kind: kind,
                     Cadence: "weekly",
                     Priority: "normal",
                     Enabled: false,
                     Topics: string.Join(",", candidate.Topics),
-                    Notes: $"Proposed by factory: {candidate.Rationale}"),
+                    Notes: $"Proposed by factory: {candidate.Rationale}",
+                    MachineUrl: machineUrl),
                 CandidateHost: normalizedCandidateHost.Length > 0 ? normalizedCandidateHost : null));
         }
 
         return store.ProposeSources(proposals, maxPropose);
+    }
+
+    /// <summary>
+    /// Filters probed candidates against existing and tombstoned sources in <paramref name="store"/>, excluding any
+    /// candidate whose normalized homepage URL, homepage host, or probed feed URL matches an already tracked source
+    /// while leaving unrelated feeds on shared feed-proxy hosts intact.
+    /// </summary>
+    public static (IReadOnlyList<DiscoveryCandidate> Candidates, int ExcludedCount) FilterKnownCandidates(
+        ExplorationStore store,
+        IReadOnlyList<DiscoveryCandidate> candidates)
+    {
+        ArgumentNullException.ThrowIfNull(store);
+        ArgumentNullException.ThrowIfNull(candidates);
+        if (candidates.Count == 0)
+        {
+            return (candidates, 0);
+        }
+
+        var (knownHosts, knownUrls) = ReadKnownSources(store);
+        var kept = new List<DiscoveryCandidate>(candidates.Count);
+        var excluded = 0;
+        foreach (var candidate in candidates)
+        {
+            var normalizedHost = NormalizeHost(candidate.Host);
+            var normalizedCandidateUrl = TryNormalizeExactHttpUrl(candidate.CandidateUrl);
+            var normalizedFeedUrl = candidate.FeedDetected && !string.IsNullOrWhiteSpace(candidate.FeedUrl)
+                ? TryNormalizeExactMachineUrl(candidate.FeedUrl)
+                : null;
+            if ((normalizedHost.Length > 0 && knownHosts.Contains(normalizedHost))
+                || (normalizedCandidateUrl is not null && knownUrls.Contains(normalizedCandidateUrl))
+                || (normalizedFeedUrl is not null && knownUrls.Contains(normalizedFeedUrl)))
+            {
+                excluded++;
+                continue;
+            }
+
+            kept.Add(candidate);
+        }
+
+        return (kept, excluded);
     }
 
     /// <summary>
@@ -1541,6 +1594,30 @@ public sealed partial class ExplorationDiscovery
         return normalized.Length > 0 && UrlNormalization.IsHttp(normalized) ? normalized : null;
     }
 
+    private static string? TryNormalizeExactHttpUrl(string? raw)
+    {
+        try
+        {
+            return ExplorationVocabulary.NormalizeHttpUrl(raw);
+        }
+        catch (ArgumentException)
+        {
+            return null;
+        }
+    }
+
+    private static string? TryNormalizeExactMachineUrl(string? raw)
+    {
+        try
+        {
+            return ExplorationVocabulary.NormalizeOptionalHttpUrl(raw);
+        }
+        catch (ArgumentException)
+        {
+            return null;
+        }
+    }
+
     private static string[] ExtractFolderSegments(string relativePath)
     {
         var slash = relativePath.LastIndexOf('/', StringComparison.Ordinal);
@@ -1584,18 +1661,27 @@ public sealed partial class ExplorationDiscovery
         return topics;
     }
 
-    private static HashSet<string> ReadKnownSourceHosts(ExplorationStore store)
+    private static (HashSet<string> Hosts, HashSet<string> Urls) ReadKnownSources(ExplorationStore store)
     {
         var hosts = new HashSet<string>(StringComparer.Ordinal);
+        var urls = new HashSet<string>(StringComparer.Ordinal);
         foreach (var source in store.ListAllSourcesIncludingDeleted())
         {
+            urls.Add(source.Url);
+            if (!string.IsNullOrWhiteSpace(source.MachineUrl))
+            {
+                urls.Add(source.MachineUrl);
+            }
+
+            // Only exclude hosts from the human homepage URL, never from shared feed-proxy hosts in MachineUrl
+            // (e.g. feeds.feedburner.com), so one FeedBurner feed does not block unrelated blogs using FeedBurner.
             if (Uri.TryCreate(source.Url, UriKind.Absolute, out var uri) && uri.Host.Length > 0)
             {
                 hosts.Add(NormalizeHost(uri.Host));
             }
         }
 
-        return hosts;
+        return (hosts, urls);
     }
 
     private static string FormatHostDisplayName(string host)

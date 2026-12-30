@@ -43,7 +43,8 @@ public static class ExplorationCatalog
                 MaxItems: entry.MaxItems,
                 Enabled: entry.Enabled ?? true,
                 Topics: entry.Topics,
-                Notes: entry.Notes)),
+                Notes: entry.Notes,
+                MachineUrl: entry.MachineUrl)),
         ];
     }
 
@@ -61,5 +62,6 @@ public static class ExplorationCatalog
         int? MaxItems = null,
         bool? Enabled = null,
         string? Topics = null,
-        string? Notes = null);
+        string? Notes = null,
+        string? MachineUrl = null);
 }

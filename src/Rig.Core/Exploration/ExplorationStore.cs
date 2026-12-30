@@ -93,6 +93,11 @@ public sealed class ExplorationStore
         {
             knownIds.Add(existing.Id);
             knownUrls.Add(existing.Url);
+            if (!string.IsNullOrWhiteSpace(existing.MachineUrl))
+            {
+                knownUrls.Add(existing.MachineUrl);
+            }
+
             if (Uri.TryCreate(existing.Url, UriKind.Absolute, out var uri) && uri.Host.Length > 0)
             {
                 knownHosts.Add(StripWww(uri.Host));
@@ -114,9 +119,11 @@ public sealed class ExplorationStore
             }
 
             string normalizedUrl;
+            string? normalizedMachineUrl;
             try
             {
                 normalizedUrl = ExplorationVocabulary.NormalizeHttpUrl(entry.Url);
+                normalizedMachineUrl = ExplorationVocabulary.NormalizeOptionalHttpUrl(entry.MachineUrl);
             }
             catch (ArgumentException)
             {
@@ -136,7 +143,10 @@ public sealed class ExplorationStore
                 continue;
             }
 
-            if (knownIds.Contains(id) || knownUrls.Contains(normalizedUrl) || knownHosts.Contains(dedupHost))
+            if (knownIds.Contains(id)
+                || knownUrls.Contains(normalizedUrl)
+                || (normalizedMachineUrl is not null && knownUrls.Contains(normalizedMachineUrl))
+                || knownHosts.Contains(dedupHost))
             {
                 continue;
             }
@@ -164,11 +174,17 @@ public sealed class ExplorationStore
                 LastCheckedAt: null,
                 NextCheckAt: null,
                 UpdatedAt: nowIso,
-                DeletedAt: null);
+                DeletedAt: null,
+                MachineUrl: normalizedMachineUrl);
             InsertSourceRow(connection, tx, row);
 
             knownIds.Add(id);
             knownUrls.Add(normalizedUrl);
+            if (normalizedMachineUrl is not null)
+            {
+                knownUrls.Add(normalizedMachineUrl);
+            }
+
             knownHosts.Add(dedupHost);
             addedIds.Add(id);
         }
@@ -259,6 +275,7 @@ public sealed class ExplorationStore
         }
 
         var normalizedUrl = ExplorationVocabulary.NormalizeHttpUrl(input.Url);
+        var normalizedMachineUrl = ExplorationVocabulary.NormalizeOptionalHttpUrl(input.MachineUrl);
         var id = ExplorationVocabulary.NormalizeId(input.Id, name);
         var kind = ExplorationVocabulary.NormalizeKind(input.Kind);
         var cadence = ExplorationVocabulary.NormalizeCadence(input.Cadence);
@@ -282,9 +299,27 @@ public sealed class ExplorationStore
 
         // Only active rows carry forward last_checked_at; resurrecting a tombstone starts fresh.
         var existing = ReadSourceById(connection, id, tx);
-        if (input.CreateOnly && (existing is not null || HasAnySourceId(connection, tx, id)))
+        if (input.CreateOnly)
         {
-            throw new ArgumentException($"A source with id '{id}' already exists.", nameof(input));
+            if (existing is not null || HasAnySourceId(connection, tx, id))
+            {
+                throw new ArgumentException($"A source with id '{id}' already exists.", nameof(input));
+            }
+
+            var exactUrlOwner = FindAnySourceIdByUrlOrMachineUrl(connection, tx, normalizedUrl);
+            if (exactUrlOwner is not null)
+            {
+                throw new ArgumentException($"A source with URL '{normalizedUrl}' already exists (id: {exactUrlOwner}).", nameof(input));
+            }
+
+            if (normalizedMachineUrl is not null)
+            {
+                var machineOwner = FindAnySourceIdByUrlOrMachineUrl(connection, tx, normalizedMachineUrl);
+                if (machineOwner is not null)
+                {
+                    throw new ArgumentException($"A source with machine URL '{normalizedMachineUrl}' already exists (id: {machineOwner}).", nameof(input));
+                }
+            }
         }
 
         var lastCheckedAt = existing?.LastCheckedAt;
@@ -308,16 +343,17 @@ public sealed class ExplorationStore
             command.Transaction = tx;
             command.CommandText = """
                 INSERT INTO exploration_sources (
-                    id, name, url, kind, cadence, schedule_cron, timezone, priority, max_items,
+                    id, name, url, machine_url, kind, cadence, schedule_cron, timezone, priority, max_items,
                     enabled, topics, notes, last_checked_at, next_check_at, updated_at, deleted_at
                 )
                 VALUES (
-                    $id, $name, $url, $kind, $cadence, $cron, $tz, $priority, $max_items,
+                    $id, $name, $url, $machine_url, $kind, $cadence, $cron, $tz, $priority, $max_items,
                     $enabled, $topics, $notes, $last_checked, $next_check, $updated_at, NULL
                 )
                 ON CONFLICT(id) DO UPDATE SET
                     name = excluded.name,
                     url = excluded.url,
+                    machine_url = excluded.machine_url,
                     kind = excluded.kind,
                     cadence = excluded.cadence,
                     schedule_cron = excluded.schedule_cron,
@@ -335,6 +371,7 @@ public sealed class ExplorationStore
             command.Parameters.AddWithValue("$id", id);
             command.Parameters.AddWithValue("$name", name);
             command.Parameters.AddWithValue("$url", normalizedUrl);
+            command.Parameters.AddWithValue("$machine_url", (object?)normalizedMachineUrl ?? DBNull.Value);
             command.Parameters.AddWithValue("$kind", kind);
             command.Parameters.AddWithValue("$cadence", cadence);
             command.Parameters.AddWithValue("$cron", (object?)cron ?? DBNull.Value);
@@ -441,6 +478,7 @@ public sealed class ExplorationStore
             }
 
             var normalizedUrl = ExplorationVocabulary.NormalizeHttpUrl(entry.Url);
+            var normalizedMachineUrl = ExplorationVocabulary.NormalizeOptionalHttpUrl(entry.MachineUrl);
             var id = ExplorationVocabulary.NormalizeId(entry.Id, name);
             var kind = ExplorationVocabulary.NormalizeKind(entry.Kind);
             var cadence = ExplorationVocabulary.NormalizeCadence(entry.Cadence);
@@ -460,16 +498,17 @@ public sealed class ExplorationStore
             command.Transaction = tx;
             command.CommandText = """
                 INSERT INTO exploration_sources (
-                    id, name, url, kind, cadence, schedule_cron, timezone, priority, max_items,
+                    id, name, url, machine_url, kind, cadence, schedule_cron, timezone, priority, max_items,
                     enabled, topics, notes, last_checked_at, next_check_at, updated_at, deleted_at
                 )
                 VALUES (
-                    $id, $name, $url, $kind, $cadence, $cron, $tz, $priority, $max_items,
+                    $id, $name, $url, $machine_url, $kind, $cadence, $cron, $tz, $priority, $max_items,
                     $enabled, $topics, $notes, NULL, NULL, $updated_at, NULL
                 )
                 ON CONFLICT(id) DO UPDATE SET
                     name = excluded.name,
                     url = excluded.url,
+                    machine_url = excluded.machine_url,
                     kind = excluded.kind,
                     cadence = excluded.cadence,
                     schedule_cron = excluded.schedule_cron,
@@ -487,6 +526,7 @@ public sealed class ExplorationStore
             command.Parameters.AddWithValue("$id", id);
             command.Parameters.AddWithValue("$name", name);
             command.Parameters.AddWithValue("$url", normalizedUrl);
+            command.Parameters.AddWithValue("$machine_url", (object?)normalizedMachineUrl ?? DBNull.Value);
             command.Parameters.AddWithValue("$kind", kind);
             command.Parameters.AddWithValue("$cadence", cadence);
             command.Parameters.AddWithValue("$cron", (object?)cron ?? DBNull.Value);
@@ -524,6 +564,7 @@ public sealed class ExplorationStore
     {
         ArgumentNullException.ThrowIfNull(request);
         var normalized = ExplorationVocabulary.NormalizeHttpUrl(request.RawUrl);
+        var normalizedWithPort = ExplorationVocabulary.NormalizeOptionalHttpUrl(request.RawUrl);
         var host = ExplorationVocabulary.ExtractHost(normalized);
         var verdict = ExplorationVocabulary.NormalizeOptionalVerdict(request.Verdict);
         var now = _clock.GetUtcNow();
@@ -541,7 +582,7 @@ public sealed class ExplorationStore
 
         var matchedSource = !string.IsNullOrWhiteSpace(request.SourceId)
             ? ReadSourceById(connection, request.SourceId.Trim().ToLowerInvariant(), tx)
-            : ReadSourceByUrl(connection, normalized, tx);
+            : ReadSourceByUrl(connection, normalized, normalizedWithPort, tx);
         var effectiveSourceId = !string.IsNullOrWhiteSpace(request.SourceId)
             ? request.SourceId.Trim().ToLowerInvariant()
             : matchedSource?.Id ?? existing?.SourceId;
@@ -915,7 +956,7 @@ public sealed class ExplorationStore
         {
             mergedById[remote.Id] = mergedById.TryGetValue(remote.Id, out var existing)
                 ? MergeSource(existing, remote)
-                : remote;
+                : remote with { HasMachineUrl = true };
         }
 
         // Resolve any active URL collisions across distinct IDs deterministically so the partial unique index
@@ -1056,11 +1097,16 @@ public sealed class ExplorationStore
         }
 
         var (winner, loser) = SourcePrecedenceComparer.Instance.Compare(a, b) >= 0 ? (a, b) : (b, a);
+        // Preserve a configured machine_url when a newer update comes from a legacy peer that omitted machine_url,
+        // while allowing explicit nulls from upgraded peers (HasMachineUrl == true) to clear it.
+        var mergedMachineUrl = !winner.HasMachineUrl && loser.HasMachineUrl
+            ? loser.MachineUrl
+            : winner.MachineUrl;
         if (winner.DeletedAt is null && loser.DeletedAt is not null)
         {
             // Resurrecting a previously tombstoned source starts with fresh scheduling; never carry pre-deletion
             // last_checked_at / next_check_at from an older tombstone into the recreated active row.
-            return winner;
+            return winner with { MachineUrl = mergedMachineUrl, HasMachineUrl = true };
         }
 
         var mergedLastChecked = MaxTimestamp(winner.LastCheckedAt, loser.LastCheckedAt);
@@ -1103,8 +1149,10 @@ public sealed class ExplorationStore
 
         return winner with
         {
+            MachineUrl = mergedMachineUrl,
             LastCheckedAt = mergedLastChecked,
             NextCheckAt = mergedNextCheck,
+            HasMachineUrl = true,
         };
     }
 
@@ -1171,6 +1219,7 @@ public sealed class ExplorationStore
         }
 
         var normalizedUrl = ExplorationVocabulary.NormalizeHttpUrl(source.Url);
+        var normalizedMachineUrl = ExplorationVocabulary.NormalizeOptionalHttpUrl(source.MachineUrl);
         var id = ExplorationVocabulary.NormalizeId(source.Id, name);
         var kind = ExplorationVocabulary.NormalizeKind(source.Kind);
         var cadence = ExplorationVocabulary.NormalizeCadence(source.Cadence);
@@ -1199,7 +1248,9 @@ public sealed class ExplorationStore
             LastCheckedAt: lastChecked,
             NextCheckAt: nextCheck,
             UpdatedAt: updatedAt,
-            DeletedAt: deletedAt);
+            DeletedAt: deletedAt,
+            MachineUrl: normalizedMachineUrl,
+            HasMachineUrl: source.HasMachineUrl);
     }
 
     private static ExploredUrl NormalizeSyncUrl(ExploredUrl url, string fallbackNowIso)
@@ -1287,11 +1338,11 @@ public sealed class ExplorationStore
         command.Transaction = tx;
         command.CommandText = """
             INSERT INTO exploration_sources (
-                id, name, url, kind, cadence, schedule_cron, timezone, priority, max_items,
+                id, name, url, machine_url, kind, cadence, schedule_cron, timezone, priority, max_items,
                 enabled, topics, notes, last_checked_at, next_check_at, updated_at, deleted_at
             )
             VALUES (
-                $id, $name, $url, $kind, $cadence, $cron, $tz, $priority, $max_items,
+                $id, $name, $url, $machine_url, $kind, $cadence, $cron, $tz, $priority, $max_items,
                 $enabled, $topics, $notes, $last_checked, $next_check, $updated_at, $deleted_at
             )
             """;
@@ -1307,6 +1358,7 @@ public sealed class ExplorationStore
             UPDATE exploration_sources SET
                 name = $name,
                 url = $url,
+                machine_url = $machine_url,
                 kind = $kind,
                 cadence = $cadence,
                 schedule_cron = $cron,
@@ -1331,6 +1383,7 @@ public sealed class ExplorationStore
         command.Parameters.AddWithValue("$id", source.Id);
         command.Parameters.AddWithValue("$name", source.Name);
         command.Parameters.AddWithValue("$url", source.Url);
+        command.Parameters.AddWithValue("$machine_url", (object?)source.MachineUrl ?? DBNull.Value);
         command.Parameters.AddWithValue("$kind", source.Kind);
         command.Parameters.AddWithValue("$cadence", source.Cadence);
         command.Parameters.AddWithValue("$cron", (object?)source.ScheduleCron ?? DBNull.Value);
@@ -1436,7 +1489,7 @@ public sealed class ExplorationStore
 #pragma warning disable CA2100
         command.CommandText = $"""
             SELECT id, name, url, kind, cadence, schedule_cron, timezone, priority, max_items,
-                   enabled, topics, notes, last_checked_at, next_check_at, updated_at, deleted_at
+                   enabled, topics, notes, last_checked_at, next_check_at, updated_at, deleted_at, machine_url
             FROM exploration_sources
             {where}
             {order}
@@ -1458,7 +1511,7 @@ public sealed class ExplorationStore
         command.Transaction = tx;
         command.CommandText = """
             SELECT id, name, url, kind, cadence, schedule_cron, timezone, priority, max_items,
-                   enabled, topics, notes, last_checked_at, next_check_at, updated_at, deleted_at
+                   enabled, topics, notes, last_checked_at, next_check_at, updated_at, deleted_at, machine_url
             FROM exploration_sources
             WHERE id = $id AND deleted_at IS NULL
             """;
@@ -1467,17 +1520,29 @@ public sealed class ExplorationStore
         return reader.Read() ? ReadSource(reader) : null;
     }
 
-    private static ExplorationSource? ReadSourceByUrl(SqliteConnection connection, string normalizedUrl, SqliteTransaction? tx = null)
+    private static ExplorationSource? ReadSourceByUrl(
+        SqliteConnection connection,
+        string normalizedUrl,
+        string? normalizedWithPort = null,
+        SqliteTransaction? tx = null)
     {
         using var command = connection.CreateCommand();
         command.Transaction = tx;
         command.CommandText = """
             SELECT id, name, url, kind, cadence, schedule_cron, timezone, priority, max_items,
-                   enabled, topics, notes, last_checked_at, next_check_at, updated_at, deleted_at
+                   enabled, topics, notes, last_checked_at, next_check_at, updated_at, deleted_at, machine_url
             FROM exploration_sources
-            WHERE url = $url AND deleted_at IS NULL
+            WHERE (url = $url OR machine_url = $url OR ($machine_url IS NOT NULL AND machine_url = $machine_url))
+              AND deleted_at IS NULL
+            ORDER BY CASE
+                WHEN url = $url THEN 0
+                WHEN $machine_url IS NOT NULL AND machine_url = $machine_url THEN 1
+                ELSE 2
+            END, id ASC
+            LIMIT 1
             """;
         command.Parameters.AddWithValue("$url", normalizedUrl);
+        command.Parameters.AddWithValue("$machine_url", (object?)normalizedWithPort ?? DBNull.Value);
         using var reader = command.ExecuteReader();
         return reader.Read() ? ReadSource(reader) : null;
     }
@@ -1498,6 +1563,15 @@ public sealed class ExplorationStore
         command.CommandText = "SELECT 1 FROM exploration_sources WHERE id = $id LIMIT 1";
         command.Parameters.AddWithValue("$id", id);
         return command.ExecuteScalar() is not null;
+    }
+
+    private static string? FindAnySourceIdByUrlOrMachineUrl(SqliteConnection connection, SqliteTransaction tx, string url)
+    {
+        using var command = connection.CreateCommand();
+        command.Transaction = tx;
+        command.CommandText = "SELECT id FROM exploration_sources WHERE url = $url OR machine_url = $url ORDER BY id ASC LIMIT 1";
+        command.Parameters.AddWithValue("$url", url);
+        return command.ExecuteScalar() as string;
     }
 
     private static ExploredUrl? ReadUrlByNormalized(SqliteConnection connection, string normalizedUrl, SqliteTransaction? tx = null)
@@ -1623,7 +1697,8 @@ public sealed class ExplorationStore
             LastCheckedAt: reader.IsDBNull(12) ? null : reader.GetString(12),
             NextCheckAt: reader.IsDBNull(13) ? null : reader.GetString(13),
             UpdatedAt: reader.GetString(14),
-            DeletedAt: reader.IsDBNull(15) ? null : reader.GetString(15));
+            DeletedAt: reader.IsDBNull(15) ? null : reader.GetString(15),
+            MachineUrl: reader.IsDBNull(16) ? null : reader.GetString(16));
 
     private static ExploredUrl ReadUrl(SqliteDataReader reader) =>
         new(
@@ -1670,6 +1745,7 @@ public sealed class ExplorationStore
                 CompareTimestamps(x.DeletedAt, y.DeletedAt),
                 StringComparer.Ordinal.Compare(x.Name, y.Name),
                 StringComparer.Ordinal.Compare(x.Url, y.Url),
+                StringComparer.Ordinal.Compare(x.MachineUrl, y.MachineUrl),
                 StringComparer.Ordinal.Compare(x.Kind, y.Kind),
                 StringComparer.Ordinal.Compare(x.Cadence, y.Cadence),
                 StringComparer.Ordinal.Compare(x.ScheduleCron, y.ScheduleCron),

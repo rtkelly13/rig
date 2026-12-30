@@ -116,11 +116,12 @@ public sealed class ExploreRoutesTests : IAsyncLifetime
         Assert.Equal(0, (int?)seed2Json["added"]);
         Assert.Equal(1, (int?)seed2Json["skipped"]);
 
-        // Add custom website with cron & timezone.
+        // Add custom website with cron, timezone, and machine_url.
         using var added = await PostAsync("/api/ops/explore/sources", """
             {
               "name": "Rust Blog",
               "url": "https://blog.rust-lang.org/",
+              "machine_url": "https://blog.rust-lang.org/feed.xml",
               "kind": "blog",
               "cadence": "weekdays",
               "schedule_cron": "0 9 * * 1-5",
@@ -134,8 +135,35 @@ public sealed class ExploreRoutesTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.OK, added.StatusCode);
         var addedJson = JsonNode.Parse(await added.Content.ReadAsStringAsync(TestContext.Current.CancellationToken))!;
         Assert.Equal("rust-blog", (string?)addedJson["id"]);
+        Assert.Equal("https://blog.rust-lang.org", (string?)addedJson["url"]);
+        Assert.Equal("https://blog.rust-lang.org/feed.xml", (string?)addedJson["machine_url"]);
         Assert.Equal("0 9 * * 1-5", (string?)addedJson["schedule_cron"]);
         Assert.True((bool?)addedJson["is_due"]);
+
+        // Clearing machine_url via empty string stores null; invalid machine_url returns 400.
+        using var clearedMachine = await PostAsync("/api/ops/explore/sources", """
+            {
+              "id": "rust-blog",
+              "name": "Rust Blog",
+              "url": "https://blog.rust-lang.org/",
+              "machine_url": "",
+              "kind": "blog",
+              "cadence": "weekdays"
+            }
+            """);
+        Assert.Equal(HttpStatusCode.OK, clearedMachine.StatusCode);
+        Assert.Null(JsonNode.Parse(await clearedMachine.Content.ReadAsStringAsync(TestContext.Current.CancellationToken))!["machine_url"]);
+
+        using var badMachine = await PostAsync("/api/ops/explore/sources", """
+            {
+              "name": "Bad Feed",
+              "url": "https://example.com",
+              "machine_url": "ftp://example.com/feed.xml",
+              "kind": "feed",
+              "cadence": "weekly"
+            }
+            """);
+        Assert.Equal(HttpStatusCode.BadRequest, badMachine.StatusCode);
 
         // Toggle off and filter by enabled=false / enabled=true.
         using var toggled = await PostAsync("/api/ops/explore/sources/toggle", """{"id":"rust-blog","enabled":false}""");
@@ -268,12 +296,12 @@ public sealed class ExploreRoutesTests : IAsyncLifetime
         await using var peerHost = await RigWebHost.CreateAsync(peerSettings, routes: peerOps, cancellationToken: TestContext.Current.CancellationToken);
         await peerHost.StartAsync(TestContext.Current.CancellationToken);
 
-        // Seed distinct data on local and peer.
+        // Seed distinct data on local and peer (including machine_url).
         var localStore = new ExplorationStore(DbPath);
         var peerStore = new ExplorationStore(peerDb);
-        _ = localStore.UpsertSource(new ExplorationSourceInput("mac-src", "Mac Source", "https://mac.example.com", "blog", "daily"));
+        _ = localStore.UpsertSource(new ExplorationSourceInput("mac-src", "Mac Source", "https://mac.example.com", "blog", "daily", MachineUrl: "https://mac.example.com/atom.xml"));
         _ = localStore.RecordVisit(new RecordVisitRequest("https://mac.example.com/a", RecheckPolicy: "once", Verdict: "kept"));
-        _ = peerStore.UpsertSource(new ExplorationSourceInput("linux-src", "Linux Source", "https://linux.example.com", "feed", "hourly"));
+        _ = peerStore.UpsertSource(new ExplorationSourceInput("linux-src", "Linux Source", "https://linux.example.com", "feed", "hourly", MachineUrl: "https://linux.example.com/rss.xml"));
         _ = peerStore.RecordVisit(new RecordVisitRequest("https://linux.example.com/b", RecheckPolicy: "weekly", Verdict: "watchlist"));
 
         // Running sync before configuring a peer returns 400.
@@ -298,10 +326,12 @@ public sealed class ExploreRoutesTests : IAsyncLifetime
         Assert.Equal(1, (int?)run1Json["remote_stats"]!["sources_added"]);
         Assert.Equal(1, (int?)run1Json["remote_stats"]!["urls_added"]);
 
-        // Snapshot includes sync status and merged rows.
+        // Snapshot includes sync status and merged rows with machine_url preserved across peers.
         using var snap = await _client.GetAsync(new Uri("/api/ops/explore", UriKind.Relative), TestContext.Current.CancellationToken);
         var snapJson = JsonNode.Parse(await snap.Content.ReadAsStringAsync(TestContext.Current.CancellationToken))!;
         Assert.Equal(2, snapJson["sources"]!.AsArray().Count);
+        Assert.Equal("https://linux.example.com/rss.xml", localStore.GetSource("linux-src")!.MachineUrl);
+        Assert.Equal("https://mac.example.com/atom.xml", peerStore.GetSource("mac-src")!.MachineUrl);
         Assert.Equal("ok", (string?)snapJson["sync"]!["last_status"]);
         Assert.NotNull((string?)snapJson["sync"]!["last_synced_at"]);
 

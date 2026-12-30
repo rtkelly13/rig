@@ -129,6 +129,10 @@ internal sealed class ExploreCommand(ICliHandler<ExploreCommand> handler)
         [CliOption(Name = "--url", Required = true, Description = "Website URL (normalized before saving).")]
         public string Url { get; set; } = null!;
 
+        /// <summary>Optional machine-readable RSS/Atom/API URL; used by agents when provided instead of --url.</summary>
+        [CliOption(Name = "--machine-url", Required = false, Description = "Optional machine-readable RSS/Atom/API URL; used by agents when provided instead of --url.")]
+        public string? MachineUrl { get; set; }
+
         /// <summary>Source kind (feed, releases, changelog, blog, docs).</summary>
         [CliOption(Name = "--kind", Required = false, Description = "Kind: feed, releases, changelog, blog, or docs.")]
         public string Kind { get; set; } = "blog";
@@ -188,6 +192,14 @@ internal sealed class ExploreCommand(ICliHandler<ExploreCommand> handler)
         /// <summary>Updated website URL.</summary>
         [CliOption(Name = "--url", Required = false, Description = "Updated website URL.")]
         public string? Url { get; set; }
+
+        /// <summary>Updated machine-readable RSS/Atom/API URL.</summary>
+        [CliOption(Name = "--machine-url", Required = false, Description = "Set a machine-readable RSS/Atom/API URL used by agents instead of --url.")]
+        public string? MachineUrl { get; set; }
+
+        /// <summary>Clear machine_url so agents fetch --url directly.</summary>
+        [CliOption(Name = "--clear-machine-url", Required = false, Description = "Clear machine_url so agents fetch --url directly.")]
+        public bool ClearMachineUrl { get; set; }
 
         /// <summary>Updated source kind.</summary>
         [CliOption(Name = "--kind", Required = false, Description = "Updated kind: feed, releases, changelog, blog, or docs.")]

@@ -123,7 +123,10 @@ internal sealed class ExploreHandler(ExploreHost host, TextWriter output, TextWr
                     : $"{source.ScheduleCron} ({source.Timezone})";
                 var state = !source.Enabled ? "paused" : due ? "due" : "scheduled";
                 var next = source.NextCheckAt ?? (source.Enabled && source.Cadence != "manual" ? "now" : "-");
-                table.Add(source.Id, source.Name, source.Kind, schedule, source.Priority, state, next, source.Url);
+                var urlDisplay = source.MachineUrl is not null
+                    ? $"{source.Url} [machine: {source.MachineUrl}]"
+                    : source.Url;
+                table.Add(source.Id, source.Name, source.Kind, schedule, source.Priority, state, next, urlDisplay);
             }
 
             output.Write(table.Render());
@@ -220,14 +223,16 @@ internal sealed class ExploreHandler(ExploreHost host, TextWriter output, TextWr
                 MaxItems: command.MaxItems,
                 Enabled: !command.Disabled,
                 Topics: command.Topics,
-                Notes: command.Notes));
+                Notes: command.Notes,
+                MachineUrl: command.MachineUrl));
             if (command.AsJson)
             {
                 WriteJson(SourceJsonRow.From(saved, host.Clock.GetUtcNow()));
             }
             else
             {
-                output.Write($"Saved source {saved.Id}: {saved.Name} ({saved.Url}) [{saved.Cadence}]\n");
+                var machineSuffix = saved.MachineUrl is not null ? $" [machine: {saved.MachineUrl}]" : string.Empty;
+                output.Write($"Saved source {saved.Id}: {saved.Name} ({saved.Url}{machineSuffix}) [{saved.Cadence}]\n");
             }
 
             return (int)ExitCode.Clean;
@@ -244,9 +249,18 @@ internal sealed class ExploreHandler(ExploreHost host, TextWriter output, TextWr
                 return (int)ExitCode.Drift;
             }
 
+            if (command.ClearMachineUrl && !string.IsNullOrWhiteSpace(command.MachineUrl))
+            {
+                error.WriteLine("rig explore update: pass at most one of --machine-url and --clear-machine-url.");
+                return (int)ExitCode.Error;
+            }
+
             var nextCron = command.ClearCron
                 ? null
                 : command.Cron ?? existing.ScheduleCron;
+            var nextMachineUrl = command.ClearMachineUrl
+                ? null
+                : command.MachineUrl ?? existing.MachineUrl;
             var saved = _store.UpsertSource(new ExplorationSourceInput(
                 Id: existing.Id,
                 Name: command.Name ?? existing.Name,
@@ -260,7 +274,8 @@ internal sealed class ExploreHandler(ExploreHost host, TextWriter output, TextWr
                 Enabled: existing.Enabled,
                 Topics: command.Topics ?? existing.Topics,
                 Notes: command.Notes ?? existing.Notes,
-                ResetDue: command.ResetDue));
+                ResetDue: command.ResetDue,
+                MachineUrl: nextMachineUrl));
             if (command.AsJson)
             {
                 WriteJson(SourceJsonRow.From(saved, host.Clock.GetUtcNow()));
@@ -520,9 +535,12 @@ internal sealed class ExploreHandler(ExploreHost host, TextWriter output, TextWr
                 discovered = ExplorationDiscovery.DiscoverFromExplored(_store, options);
             }
 
-            var candidates = command.ProbeFeeds
+            var probed = command.ProbeFeeds
                 ? await discovery.ProbeCandidatesAsync(discovered.Candidates, context.CancellationToken).ConfigureAwait(false)
                 : discovered.Candidates;
+            var (candidates, excludedAfterProbe) = command.ProbeFeeds
+                ? ExplorationDiscovery.FilterKnownCandidates(_store, probed)
+                : (probed, 0);
 
             var proposedIds = command.Propose
                 ? ExplorationDiscovery.ProposeCandidates(_store, candidates, command.MaxPropose)
@@ -539,6 +557,7 @@ internal sealed class ExploreHandler(ExploreHost host, TextWriter output, TextWr
                     CandidatesFound = candidates.Count,
                     FeedsDetected = feedsDetected,
                     ProposedCount = proposedIds.Count,
+                    ExcludedExisting = discovered.Stats.ExcludedExisting + excludedAfterProbe,
                 });
 
             if (command.AsJson)
@@ -668,6 +687,7 @@ internal sealed class ExploreHandler(ExploreHost host, TextWriter output, TextWr
         string Id,
         string Name,
         string Url,
+        string? MachineUrl,
         string Kind,
         string Cadence,
         string? ScheduleCron,
@@ -687,6 +707,7 @@ internal sealed class ExploreHandler(ExploreHost host, TextWriter output, TextWr
                 source.Id,
                 source.Name,
                 source.Url,
+                source.MachineUrl,
                 source.Kind,
                 source.Cadence,
                 source.ScheduleCron,

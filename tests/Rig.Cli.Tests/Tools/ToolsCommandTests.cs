@@ -234,6 +234,7 @@ public sealed class ToolsCommandTests : IDisposable
         Assert.Contains("8        008_tab_triage", text, StringComparison.Ordinal);
         Assert.Contains("9        009_exploration", text, StringComparison.Ordinal);
         Assert.Contains("10       010_exploration_sync", text, StringComparison.Ordinal);
+        Assert.Contains("11       011_exploration_machine_url", text, StringComparison.Ordinal);
     }
 
     [Fact]

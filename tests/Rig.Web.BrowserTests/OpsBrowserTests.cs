@@ -46,10 +46,10 @@ public sealed class OpsBrowserTests(BrowserFixture fixture) : BrowserTest(fixtur
 
     private const string Explore = """
         {"sources": [
-           {"id": "hacker-news", "name": "Hacker News", "url": "https://news.ycombinator.com", "kind": "feed", "cadence": "daily",
+           {"id": "hacker-news", "name": "Hacker News", "url": "https://news.ycombinator.com", "machine_url": null, "kind": "feed", "cadence": "daily",
             "schedule_cron": "0 8 * * *", "timezone": "Europe/London", "priority": "high", "max_items": 15, "enabled": true, "is_due": true,
             "topics": "engineering,ai", "notes": "Front page", "last_checked_at": null, "next_check_at": null, "updated_at": "2026-11-05T08:00:00+00:00"},
-           {"id": "danluu-com", "name": "Dan Luu", "url": "https://danluu.com/atom.xml", "kind": "feed", "cadence": "weekly",
+           {"id": "danluu-com", "name": "Dan Luu", "url": "https://danluu.com", "machine_url": "https://danluu.com/atom.xml", "kind": "feed", "cadence": "weekly",
             "schedule_cron": null, "timezone": "Europe/London", "priority": "normal", "max_items": 10, "enabled": false, "is_due": false,
             "topics": "systems", "notes": "Proposed by factory: 4 vault mention(s) (score 8)", "last_checked_at": null, "next_check_at": null, "updated_at": "2026-11-05T08:00:00+00:00"}
          ],
@@ -67,7 +67,7 @@ public sealed class OpsBrowserTests(BrowserFixture fixture) : BrowserTest(fixtur
     private readonly List<string?> _started = [];
     private readonly List<(string Id, bool Enabled)> _exploreToggled = [];
     private readonly List<string?> _explorePeers = [];
-    private readonly List<(string? Id, string Name, string Url, bool Enabled, bool CreateOnly)> _exploreAdded = [];
+    private readonly List<(string? Id, string Name, string Url, string? MachineUrl, bool Enabled, bool CreateOnly)> _exploreAdded = [];
     private readonly List<(string Mode, bool ProbeFeeds)> _exploreDiscovers = [];
     private int _exploreSyncRuns;
 
@@ -205,12 +205,32 @@ public sealed class OpsBrowserTests(BrowserFixture fixture) : BrowserTest(fixtur
             var id = (string?)body["id"];
             var name = (string)body["name"]!;
             var url = (string)body["url"]!;
+            var machineUrl = (string?)body["machine_url"];
             var enabled = (bool?)body["enabled"] ?? true;
             var createOnly = (bool?)body["create_only"] ?? false;
-            _exploreAdded.Add((id, name, url, enabled, createOnly));
+            _exploreAdded.Add((id, name, url, machineUrl, enabled, createOnly));
             await route.FulfillAsync(new()
             {
-                Body = $$"""{"id":"{{id ?? "added-src"}}","name":"{{name}}","url":"{{url}}","kind":"feed","cadence":"weekly","schedule_cron":null,"timezone":"Europe/London","priority":"normal","max_items":10,"enabled":{{(enabled ? "true" : "false")}},"is_due":{{(enabled ? "true" : "false")}},"topics":"networking,linux","notes":"added","last_checked_at":null,"next_check_at":null,"updated_at":"2026-11-05T08:00:00+00:00"}""",
+                Body = new JsonObject
+                {
+                    ["id"] = id ?? "added-src",
+                    ["name"] = name,
+                    ["url"] = url,
+                    ["machine_url"] = machineUrl,
+                    ["kind"] = (string?)body["kind"] ?? "feed",
+                    ["cadence"] = (string?)body["cadence"] ?? "weekly",
+                    ["schedule_cron"] = (string?)body["schedule_cron"],
+                    ["timezone"] = (string?)body["timezone"] ?? "Europe/London",
+                    ["priority"] = (string?)body["priority"] ?? "normal",
+                    ["max_items"] = (int?)body["max_items"] ?? 10,
+                    ["enabled"] = enabled,
+                    ["is_due"] = enabled,
+                    ["topics"] = (string?)body["topics"] ?? "",
+                    ["notes"] = (string?)body["notes"] ?? "",
+                    ["last_checked_at"] = null,
+                    ["next_check_at"] = null,
+                    ["updated_at"] = "2026-11-05T08:00:00+00:00",
+                }.ToJsonString(),
                 ContentType = "application/json",
             });
         });
@@ -346,8 +366,48 @@ public sealed class OpsBrowserTests(BrowserFixture fixture) : BrowserTest(fixtur
         await Expect(Page.Text("Added Rachel by the Bay (paused)")).ToBeVisibleAsync();
         Assert.Equal(
             [
-                ("jvns_ca", "Julia Evans", "https://jvns.ca/atom.xml", true, true),
-                ("rachelbythebay_com", "Rachel by the Bay", "https://rachelbythebay.com", false, true),
+                ("jvns_ca", "Julia Evans", "https://jvns.ca", "https://jvns.ca/atom.xml", true, true),
+                ("rachelbythebay_com", "Rachel by the Bay", "https://rachelbythebay.com", null, false, true),
+            ],
+            _exploreAdded);
+    }
+
+    [Fact]
+    public async Task Explore_displays_and_edits_separate_homepage_and_machine_urls()
+    {
+        await Page.GotoAsync($"{Origin}/ops/explore");
+        await Expect(Page.GetByRole(AriaRole.Heading, new() { Name = "Explore", Level = 1 })).ToBeVisibleAsync();
+
+        // Dan Luu row shows primary human homepage link and compact secondary feed link.
+        await Expect(Page.GetByRole(AriaRole.Link, new() { Name = "https://danluu.com", Exact = true }))
+            .ToHaveAttributeAsync("href", "https://danluu.com");
+        var feedLink = Page.GetByRole(AriaRole.Link, new() { Name = "Feed URL for Dan Luu" });
+        await Expect(feedLink).ToHaveAttributeAsync("href", "https://danluu.com/atom.xml");
+        await Expect(feedLink).ToHaveAttributeAsync("title", "https://danluu.com/atom.xml");
+
+        // Hacker News has no machine_url, so no feed badge link is rendered for it.
+        await Expect(Page.GetByRole(AriaRole.Link, new() { Name = "Feed URL for Hacker News" })).ToHaveCountAsync(0);
+
+        // Add website form submits Homepage URL and optional Machine URL separately.
+        await Page.GetByRole(AriaRole.Button, new() { Name = "Add website" }).ClickAsync();
+        await Page.GetByLabel("Name").FillAsync("Stephen Cleary");
+        await Page.GetByLabel("Homepage URL").FillAsync("https://blog.stephencleary.com");
+        await Page.GetByLabel("Machine URL (RSS / Atom / API)").FillAsync("https://feeds.feedburner.com/NitoPrograms");
+        await Page.GetByRole(AriaRole.Button, new() { Name = "Add website" }).Last.ClickAsync();
+        await Expect(Page.Text("Added Stephen Cleary")).ToBeVisibleAsync();
+
+        // Edit Dan Luu loads existing machine_url and allows clearing it.
+        await Page.GetByRole(AriaRole.Button, new() { Name = "Edit Dan Luu" }).ClickAsync();
+        var machineInput = Page.GetByLabel("Machine URL (RSS / Atom / API)");
+        await Expect(machineInput).ToHaveValueAsync("https://danluu.com/atom.xml");
+        await machineInput.FillAsync("");
+        await Page.GetByRole(AriaRole.Button, new() { Name = "Save changes" }).ClickAsync();
+        await Expect(Page.Text("Updated Dan Luu")).ToBeVisibleAsync();
+
+        Assert.Equal(
+            [
+                (null, "Stephen Cleary", "https://blog.stephencleary.com", "https://feeds.feedburner.com/NitoPrograms", true, false),
+                ("danluu-com", "Dan Luu", "https://danluu.com", null, false, false),
             ],
             _exploreAdded);
     }

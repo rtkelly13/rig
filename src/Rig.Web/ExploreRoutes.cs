@@ -82,7 +82,8 @@ internal static class ExploreRoutes
                 Topics: request.Topics,
                 Notes: request.Notes,
                 ResetDue: request.ResetDue ?? false,
-                CreateOnly: request.CreateOnly ?? false));
+                CreateOnly: request.CreateOnly ?? false,
+                MachineUrl: request.MachineUrl));
             return OpsJson.Ok(context, ExploreSourceDto.From(saved, time.GetUtcNow()));
         })));
 
@@ -275,9 +276,12 @@ internal static class ExploreRoutes
                 discovered = ExplorationDiscovery.DiscoverFromExplored(store, options);
             }
 
-            var candidates = request.ProbeFeeds == true
+            var probed = request.ProbeFeeds == true
                 ? await discoverer.ProbeCandidatesAsync(discovered.Candidates, context.RequestAborted).ConfigureAwait(false)
                 : discovered.Candidates;
+            var (candidates, excludedAfterProbe) = request.ProbeFeeds == true
+                ? ExplorationDiscovery.FilterKnownCandidates(store, probed)
+                : (probed, 0);
 
             var proposedIds = request.Propose == true
                 ? ExplorationDiscovery.ProposeCandidates(store, candidates, maxPropose)
@@ -288,6 +292,7 @@ internal static class ExploreRoutes
                 CandidatesFound = candidates.Count,
                 FeedsDetected = candidates.Count(c => c.FeedDetected),
                 ProposedCount = proposedIds.Count,
+                ExcludedExisting = discovered.Stats.ExcludedExisting + excludedAfterProbe,
             };
 
             return OpsJson.Ok(context, new ExploreDiscoverAnswer(candidates, proposedIds, stats));
@@ -387,7 +392,8 @@ public sealed record ExploreSourceRequest(
     string? Topics = null,
     string? Notes = null,
     bool? ResetDue = null,
-    bool? CreateOnly = null);
+    bool? CreateOnly = null,
+    string? MachineUrl = null);
 
 /// <summary>Request payload for <c>POST /api/ops/explore/sources/toggle</c>.</summary>
 public sealed record ExploreToggleRequest(string Id, bool Enabled);
@@ -424,6 +430,7 @@ public sealed record ExploreSourceDto(
     string Id,
     string Name,
     string Url,
+    string? MachineUrl,
     string Kind,
     string Cadence,
     string? ScheduleCron,
@@ -446,6 +453,7 @@ public sealed record ExploreSourceDto(
             source.Id,
             source.Name,
             source.Url,
+            source.MachineUrl,
             source.Kind,
             source.Cadence,
             source.ScheduleCron,
