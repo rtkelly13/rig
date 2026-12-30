@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using Rig.Core.Text;
 
@@ -100,6 +101,13 @@ public static partial class ExplorationVocabulary
             ? normalized
             : throw new ArgumentException($"Expected an http or https URL: {rawUrl}", nameof(rawUrl));
     }
+
+    /// <summary>Normalizes an optional HTTP(S) URL, returning null when null or whitespace.</summary>
+    /// <exception cref="ArgumentException">The URL is non-empty and malformed or not HTTP(S).</exception>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1054", Justification = "URLs are kept as text; System.Uri validates them.")]
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1055", Justification = "URLs are kept as text; System.Uri validates them.")]
+    public static string? NormalizeOptionalHttpUrl(string? rawUrl) =>
+        string.IsNullOrWhiteSpace(rawUrl) ? null : NormalizeHttpUrl(rawUrl);
 
     /// <summary>Validates and normalizes a sync peer base URL (HTTP/HTTPS, trimming trailing slashes).</summary>
     /// <exception cref="ArgumentException">The peer URL is empty, malformed, not HTTP(S), or contains a query/fragment/userinfo.</exception>
@@ -203,7 +211,13 @@ public sealed record ExplorationSource(
     string? LastCheckedAt,
     string? NextCheckAt,
     string UpdatedAt,
-    string? DeletedAt = null);
+    string? DeletedAt = null,
+    string? MachineUrl = null)
+{
+    /// <summary>The URL agents should fetch: <see cref="MachineUrl"/> when provided, otherwise <see cref="Url"/>.</summary>
+    [JsonIgnore]
+    public string EffectiveFetchUrl => MachineUrl ?? Url;
+}
 
 /// <summary>Input fields for creating or updating an exploration source.</summary>
 [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1054", Justification = "Raw URL text normalized on save.")]
@@ -222,7 +236,8 @@ public sealed record ExplorationSourceInput(
     string? Topics = null,
     string? Notes = null,
     bool ResetDue = false,
-    bool CreateOnly = false);
+    bool CreateOnly = false,
+    string? MachineUrl = null);
 
 /// <summary>A tracked visited URL stored in <c>explored_urls</c>.</summary>
 [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1054", Justification = "Stored URL text.")]

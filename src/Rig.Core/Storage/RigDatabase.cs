@@ -213,6 +213,9 @@ public static class RigDatabase
                 updated_at TEXT NOT NULL
             );
             """),
+        new(11, "011_exploration_machine_url", """
+            ALTER TABLE exploration_sources ADD COLUMN machine_url TEXT;
+            """),
     ];
 
     /// <summary>The highest migration this code knows; the schema version a fully migrated database holds.</summary>

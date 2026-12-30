@@ -335,7 +335,9 @@ public sealed class ExplorationDiscoveryTests : IDisposable
         Assert.NotNull(feedSrc);
         Assert.False(feedSrc.Enabled);
         Assert.Equal("feed", feedSrc.Kind);
-        Assert.Equal("https://new-feed.example.com/atom.xml", feedSrc.Url);
+        Assert.Equal("https://new-feed.example.com", feedSrc.Url);
+        Assert.Equal("https://new-feed.example.com/atom.xml", feedSrc.MachineUrl);
+        Assert.Equal("https://new-feed.example.com/atom.xml", feedSrc.EffectiveFetchUrl);
         Assert.Equal("weekly", feedSrc.Cadence);
         Assert.Equal("normal", feedSrc.Priority);
         Assert.Equal("systems,rust", feedSrc.Topics);
@@ -346,6 +348,8 @@ public sealed class ExplorationDiscoveryTests : IDisposable
         Assert.False(blogSrc.Enabled);
         Assert.Equal("blog", blogSrc.Kind);
         Assert.Equal("https://new-blog.example.com", blogSrc.Url);
+        Assert.Null(blogSrc.MachineUrl);
+        Assert.Equal("https://new-blog.example.com", blogSrc.EffectiveFetchUrl);
 
         // Tombstoned host was NOT resurrected.
         Assert.Null(store.GetSource("rejected-blog"));
@@ -682,7 +686,8 @@ public sealed class ExplorationDiscoveryTests : IDisposable
         Assert.Equal("http://legacy.example.com", legacy.CandidateUrl);
         Assert.Empty(ExplorationDiscovery.DiscoverFromVault(vaultRoot, store, new ExplorationDiscoveryOptions(MinMentions: 3)).Candidates);
 
-        // 5. Shared feed provider host (feeds.feedburner.com) does NOT block independent websites.
+        // 5. Shared feed provider host (feeds.feedburner.com) does NOT block independent websites,
+        //    saves human homepage Url + RSS MachineUrl separately, and still blocks exact duplicate MachineUrl.
         var sharedFeedCandidates = new List<DiscoveryCandidate>
         {
             new("alpha-site.example.com", "Alpha", "https://alpha-site.example.com", "feed", 2, 4, [], [], "vault", "alpha", FeedUrl: "https://feeds.feedburner.com/alpha", FeedDetected: true),
@@ -690,6 +695,25 @@ public sealed class ExplorationDiscoveryTests : IDisposable
         };
         var sharedProposed = ExplorationDiscovery.ProposeCandidates(store, sharedFeedCandidates, maxPropose: 5);
         Assert.Equal(["alpha-site_example_com", "beta-site_example_com"], sharedProposed);
+        Assert.Equal("https://alpha-site.example.com", store.GetSource("alpha-site_example_com")!.Url);
+        Assert.Equal("https://feeds.feedburner.com/alpha", store.GetSource("alpha-site_example_com")!.MachineUrl);
+        Assert.Equal("https://beta-site.example.com", store.GetSource("beta-site_example_com")!.Url);
+        Assert.Equal("https://feeds.feedburner.com/beta", store.GetSource("beta-site_example_com")!.MachineUrl);
+
+        // Exact duplicate machine_url is blocked, whereas another unrelated blog on feeds.feedburner.com is allowed.
+        var duplicateFeedCandidates = new List<DiscoveryCandidate>
+        {
+            new("mirror-alpha.example.com", "Mirror Alpha", "https://mirror-alpha.example.com", "feed", 2, 4, [], [], "vault", "dup feed", FeedUrl: "https://feeds.feedburner.com/alpha", FeedDetected: true),
+            new("gamma-site.example.com", "Gamma", "https://gamma-site.example.com", "feed", 2, 4, [], [], "vault", "gamma", FeedUrl: "https://feeds.feedburner.com/gamma", FeedDetected: true),
+        };
+        Assert.Equal(["gamma-site_example_com"], ExplorationDiscovery.ProposeCandidates(store, duplicateFeedCandidates, maxPropose: 5));
+
+        // Discovery excludes exact MachineUrl (e.g. feeds.feedburner.com/alpha) without blocking other FeedBurner URLs.
+        _ = store.RecordVisit(new RecordVisitRequest("https://feeds.feedburner.com/alpha", Verdict: "kept"));
+        _ = store.RecordVisit(new RecordVisitRequest("https://feeds.feedburner.com/other", Verdict: "kept"));
+        var exploredShared = ExplorationDiscovery.DiscoverFromExplored(store);
+        var feedburnerCandidate = Assert.Single(exploredShared.Candidates, c => c.Host == "feeds.feedburner.com");
+        Assert.Equal(1, feedburnerCandidate.Mentions);
 
         // 6. Port preservation on DiscoverFromUrlAsync + redirect-to-private-IP blocking + max-redirects guard.
         var seenUris = new List<string>();

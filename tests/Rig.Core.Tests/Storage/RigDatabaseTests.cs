@@ -22,7 +22,7 @@ public sealed class RigDatabaseTests : IDisposable
 
         var state = RigDatabase.Inspect(Db);
         Assert.Equal(RigDatabase.CurrentVersion, state.Version);
-        Assert.Equal(["001_initial_schema", "002_triage", "003_feature_flags", "004_drop_optical_presets", "005_memory_samples", "006_machine_role", "007_machine_tools", "008_tab_triage", "009_exploration", "010_exploration_sync"], state.Applied.Select(m => m.Name));
+        Assert.Equal(["001_initial_schema", "002_triage", "003_feature_flags", "004_drop_optical_presets", "005_memory_samples", "006_machine_role", "007_machine_tools", "008_tab_triage", "009_exploration", "010_exploration_sync", "011_exploration_machine_url"], state.Applied.Select(m => m.Name));
         Assert.All(state.Applied, m => Assert.EndsWith("2026-11-16T10:00:00.000000+00:00", m.AppliedAt, StringComparison.Ordinal));
 
         Assert.Equal(0, RigDatabase.Migrate(Db, new ManualClock(new DateTimeOffset(2026, 11, 17, 10, 0, 0, TimeSpan.Zero))));
@@ -208,7 +208,7 @@ public sealed class RigDatabaseTests : IDisposable
             cmd.ExecuteNonQuery();
         }
 
-        Assert.Equal(1, RigDatabase.Migrate(Db, new ManualClock(new DateTimeOffset(2026, 6, 15, 0, 0, 0, TimeSpan.Zero))));
+        Assert.Equal(2, RigDatabase.Migrate(Db, new ManualClock(new DateTimeOffset(2026, 6, 15, 0, 0, 0, TimeSpan.Zero))));
 
         using var migrated = RigDatabase.Open(Db);
         using var verify = migrated.CreateCommand();
@@ -230,6 +230,71 @@ public sealed class RigDatabaseTests : IDisposable
         verify.ExecuteNonQuery();
         verify.CommandText = "INSERT INTO exploration_sources (id, name, url, kind, cadence, updated_at, deleted_at) VALUES ('hn-3', 'HN Dup', 'https://news.ycombinator.com', 'feed', 'daily', '2026-06-15T02:00:00Z', NULL)";
         Assert.Throws<SqliteException>(() => verify.ExecuteNonQuery());
+    }
+
+    [Fact]
+    public void Migration_011_adds_nullable_machine_url_and_preserves_existing_rows()
+    {
+        using (var connection = RigDatabase.Connect(Db))
+        {
+            using var cmd = connection.CreateCommand();
+            cmd.CommandText = """
+                CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL);
+                INSERT INTO schema_migrations VALUES
+                    (1, '001_initial_schema', '2026-01-01'),
+                    (2, '002_triage', '2026-01-01'),
+                    (3, '003_feature_flags', '2026-01-01'),
+                    (4, '004_drop_optical_presets', '2026-01-01'),
+                    (5, '005_memory_samples', '2026-01-01'),
+                    (6, '006_machine_role', '2026-01-01'),
+                    (7, '007_machine_tools', '2026-01-01'),
+                    (8, '008_tab_triage', '2026-01-01'),
+                    (9, '009_exploration', '2026-01-01'),
+                    (10, '010_exploration_sync', '2026-01-01');
+                CREATE TABLE exploration_sources (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    url TEXT NOT NULL,
+                    kind TEXT NOT NULL,
+                    cadence TEXT NOT NULL,
+                    schedule_cron TEXT,
+                    timezone TEXT NOT NULL DEFAULT 'Europe/London',
+                    priority TEXT NOT NULL DEFAULT 'normal',
+                    max_items INTEGER NOT NULL DEFAULT 10,
+                    enabled INTEGER NOT NULL DEFAULT 1,
+                    topics TEXT NOT NULL DEFAULT '',
+                    notes TEXT NOT NULL DEFAULT '',
+                    last_checked_at TEXT,
+                    next_check_at TEXT,
+                    updated_at TEXT NOT NULL,
+                    deleted_at TEXT
+                );
+                CREATE UNIQUE INDEX idx_exploration_sources_active_url
+                    ON exploration_sources(url) WHERE deleted_at IS NULL;
+                INSERT INTO exploration_sources (id, name, url, kind, cadence, updated_at, deleted_at)
+                VALUES ('fowler', 'Martin Fowler', 'https://martinfowler.com', 'blog', 'weekly', '2026-06-01T00:00:00Z', NULL);
+                """;
+            cmd.ExecuteNonQuery();
+        }
+
+        Assert.Equal(1, RigDatabase.Migrate(Db, new ManualClock(new DateTimeOffset(2026, 6, 15, 0, 0, 0, TimeSpan.Zero))));
+        Assert.Equal(11, RigDatabase.Inspect(Db).Version);
+
+        using var migrated = RigDatabase.Open(Db);
+        using var verify = migrated.CreateCommand();
+        verify.CommandText = "SELECT name, url, machine_url FROM exploration_sources WHERE id = 'fowler'";
+        using (var reader = verify.ExecuteReader())
+        {
+            Assert.True(reader.Read());
+            Assert.Equal("Martin Fowler", reader.GetString(0));
+            Assert.Equal("https://martinfowler.com", reader.GetString(1));
+            Assert.True(reader.IsDBNull(2));
+        }
+
+        verify.CommandText = "UPDATE exploration_sources SET machine_url = 'https://martinfowler.com/feed.atom' WHERE id = 'fowler'";
+        verify.ExecuteNonQuery();
+        verify.CommandText = "SELECT machine_url FROM exploration_sources WHERE id = 'fowler'";
+        Assert.Equal("https://martinfowler.com/feed.atom", (string?)verify.ExecuteScalar());
     }
 
     [Fact]

@@ -71,6 +71,7 @@ interface SourceFormState {
   id: string;
   name: string;
   url: string;
+  machine_url: string;
   kind: string;
   cadence: string;
   schedule_cron: string;
@@ -86,6 +87,7 @@ const EMPTY_FORM: SourceFormState = {
   id: '',
   name: '',
   url: '',
+  machine_url: '',
   kind: 'blog',
   cadence: 'weekly',
   schedule_cron: '',
@@ -102,6 +104,7 @@ function formFromSource(source: ExploreSourceView): SourceFormState {
     id: source.id,
     name: source.name,
     url: source.url,
+    machine_url: source.machine_url ?? '',
     kind: source.kind,
     cadence: source.cadence,
     schedule_cron: source.schedule_cron ?? '',
@@ -206,6 +209,7 @@ function ExplorePage() {
       id: editingId ?? (form.id.trim() || null),
       name: form.name.trim(),
       url: form.url.trim(),
+      machine_url: form.machine_url.trim() || null,
       kind: form.kind,
       cadence: form.cadence,
       schedule_cron: form.schedule_cron.trim() || null,
@@ -490,8 +494,9 @@ function ExplorePage() {
     const payload: ExploreSourcePayload = {
       id: candidate.suggested_id || fallbackId || null,
       name: candidate.display_name || candidate.host,
-      url: candidate.feed_detected && candidate.feed_url ? candidate.feed_url : candidate.candidate_url,
-      kind: candidate.feed_detected ? 'feed' : 'blog',
+      url: candidate.candidate_url,
+      machine_url: candidate.feed_url ?? null,
+      kind: candidate.feed_detected && candidate.feed_url ? 'feed' : 'blog',
       cadence: 'weekly',
       priority: 'normal',
       enabled,
@@ -784,14 +789,27 @@ function ExplorePage() {
                                     <Badge accent="secondary">{candidate.kind}</Badge>
                                   )}
                                 </div>
-                                <a
-                                  href={candidate.feed_url ?? candidate.candidate_url}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  className="font-mono text-caption text-content-secondary break-all"
-                                >
-                                  {candidate.feed_url ?? candidate.candidate_url}
-                                </a>
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <a
+                                    href={candidate.candidate_url}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="font-mono text-caption text-content-secondary break-all"
+                                  >
+                                    {candidate.candidate_url}
+                                  </a>
+                                  {candidate.feed_url ? (
+                                    <a
+                                      href={candidate.feed_url}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      title={candidate.feed_url}
+                                      className="inline-flex items-center rounded border border-border-subtle px-1.5 py-0.5 font-mono text-caption text-content-muted hover:text-content-primary"
+                                    >
+                                      feed
+                                    </a>
+                                  ) : null}
+                                </div>
                                 {candidate.topics.length > 0 ? (
                                   <div className="flex flex-wrap gap-1">
                                     {candidate.topics.map((topic) => (
@@ -854,10 +872,16 @@ function ExplorePage() {
                       onChange={(event) => setForm({ ...form, name: event.target.value })}
                     />
                     <Input
-                      label="URL"
+                      label="Homepage URL"
                       value={form.url}
                       placeholder="https://news.ycombinator.com/"
                       onChange={(event) => setForm({ ...form, url: event.target.value })}
+                    />
+                    <Input
+                      label="Machine URL (RSS / Atom / API)"
+                      value={form.machine_url}
+                      placeholder="https://example.com/feed.xml (optional)"
+                      onChange={(event) => setForm({ ...form, machine_url: event.target.value })}
                     />
                     <Input
                       label="ID (optional)"
@@ -960,14 +984,28 @@ function ExplorePage() {
                       accessor: (source) => (
                         <div className="flex flex-col gap-1">
                           <span className="font-semibold">{source.name}</span>
-                          <a
-                            href={source.url}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="font-mono text-caption text-content-secondary break-all"
-                          >
-                            {source.url}
-                          </a>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <a
+                              href={source.url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="font-mono text-caption text-content-secondary break-all"
+                            >
+                              {source.url}
+                            </a>
+                            {source.machine_url ? (
+                              <a
+                                href={source.machine_url}
+                                target="_blank"
+                                rel="noreferrer"
+                                title={source.machine_url}
+                                aria-label={`Feed URL for ${source.name}`}
+                                className="inline-flex items-center rounded border border-border-subtle px-1.5 py-0.5 font-mono text-caption text-content-muted hover:text-content-primary"
+                              >
+                                feed
+                              </a>
+                            ) : null}
+                          </div>
                           {source.topics ? (
                             <span className="flex flex-wrap gap-1">
                               {source.topics

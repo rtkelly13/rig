@@ -82,7 +82,8 @@ internal static class ExploreRoutes
                 Topics: request.Topics,
                 Notes: request.Notes,
                 ResetDue: request.ResetDue ?? false,
-                CreateOnly: request.CreateOnly ?? false));
+                CreateOnly: request.CreateOnly ?? false,
+                MachineUrl: request.MachineUrl));
             return OpsJson.Ok(context, ExploreSourceDto.From(saved, time.GetUtcNow()));
         })));
 
@@ -387,7 +388,8 @@ public sealed record ExploreSourceRequest(
     string? Topics = null,
     string? Notes = null,
     bool? ResetDue = null,
-    bool? CreateOnly = null);
+    bool? CreateOnly = null,
+    string? MachineUrl = null);
 
 /// <summary>Request payload for <c>POST /api/ops/explore/sources/toggle</c>.</summary>
 public sealed record ExploreToggleRequest(string Id, bool Enabled);
@@ -424,6 +426,7 @@ public sealed record ExploreSourceDto(
     string Id,
     string Name,
     string Url,
+    string? MachineUrl,
     string Kind,
     string Cadence,
     string? ScheduleCron,
@@ -446,6 +449,7 @@ public sealed record ExploreSourceDto(
             source.Id,
             source.Name,
             source.Url,
+            source.MachineUrl,
             source.Kind,
             source.Cadence,
             source.ScheduleCron,

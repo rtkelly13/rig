@@ -133,6 +133,57 @@ public sealed class ExploreCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task Add_update_and_sources_support_machine_url_and_clear_machine_url()
+    {
+        // Add with --machine-url (JSON + text).
+        Assert.Equal(0, await Run(
+            "explore", "add",
+            "--id", "fowler",
+            "--name", "Martin Fowler",
+            "--url", "https://martinfowler.com/",
+            "--machine-url", "https://martinfowler.com/feed.atom",
+            "--kind", "feed",
+            "--cadence", "weekly",
+            "--json"));
+        var added = JsonNode.Parse(_out.ToString())!;
+        Assert.Equal("https://martinfowler.com", (string?)added["url"]);
+        Assert.Equal("https://martinfowler.com/feed.atom", (string?)added["machine_url"]);
+
+        // Text table shows [machine: ...] clearly.
+        Assert.Equal(0, await Run("explore", "sources"));
+        Assert.Contains("https://martinfowler.com [machine: https://martinfowler.com/feed.atom]", _out.ToString(), StringComparison.Ordinal);
+
+        // JSON sources output includes machine_url.
+        Assert.Equal(0, await Run("explore", "sources", "--json"));
+        var list = JsonNode.Parse(_out.ToString())!.AsArray();
+        Assert.Equal("https://martinfowler.com/feed.atom", (string?)list[0]!["machine_url"]);
+
+        // Update --machine-url.
+        Assert.Equal(0, await Run("explore", "update", "fowler", "--machine-url", "https://martinfowler.com/rss.xml", "--json"));
+        Assert.Equal("https://martinfowler.com/rss.xml", (string?)JsonNode.Parse(_out.ToString())!["machine_url"]);
+
+        // Conflicting --machine-url and --clear-machine-url exits 2.
+        Assert.Equal(2, await Run("explore", "update", "fowler", "--machine-url", "https://martinfowler.com/feed.atom", "--clear-machine-url"));
+        Assert.Contains("at most one", _err.ToString(), StringComparison.Ordinal);
+
+        // Clear machine_url via --clear-machine-url.
+        Assert.Equal(0, await Run("explore", "update", "fowler", "--clear-machine-url", "--json"));
+        Assert.Null(JsonNode.Parse(_out.ToString())!["machine_url"]);
+
+        // Text table omits [machine: ...] once cleared.
+        Assert.Equal(0, await Run("explore", "sources"));
+        Assert.DoesNotContain("[machine:", _out.ToString(), StringComparison.Ordinal);
+
+        // Add in text mode prints [machine: ...].
+        Assert.Equal(0, await Run("explore", "add", "--name", "Cleary", "--url", "https://blog.stephencleary.com", "--machine-url", "https://feeds.feedburner.com/NitoPrograms"));
+        Assert.Contains("[machine: https://feeds.feedburner.com/NitoPrograms]", _out.ToString(), StringComparison.Ordinal);
+
+        // Invalid --machine-url exits 2.
+        Assert.Equal(2, await Run("explore", "add", "--name", "Bad", "--url", "https://example.org", "--machine-url", "not-a-url"));
+        Assert.Contains("rig explore:", _err.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Check_record_and_urls_track_and_query_visited_urls()
     {
         WriteCatalog();
@@ -351,11 +402,13 @@ public sealed class ExploreCommandTests : IDisposable
         Assert.Equal(1, (int?)vaultJson["stats"]!["proposed_count"]);
         Assert.Equal(1, (int?)vaultJson["import_visited"]!["imported"]);
 
-        // Proposed source is persisted in paused (disabled) state.
+        // Proposed source is persisted in paused (disabled) state with separate human url and RSS machine_url.
         var proposed = store.GetSource("jvns_ca");
         Assert.NotNull(proposed);
         Assert.False(proposed.Enabled);
         Assert.Equal("feed", proposed.Kind);
+        Assert.Equal("https://jvns.ca", proposed.Url);
+        Assert.Equal("https://jvns.ca/atom.xml", proposed.MachineUrl);
 
         // Blogroll URL mode.
         Assert.Equal(0, await RunWithHttp(http, "explore", "discover", "--from-url", "https://blogroll.example.org/list", "--json"));

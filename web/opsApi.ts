@@ -127,6 +127,7 @@ export interface ExploreSourceView {
   id: string;
   name: string;
   url: string;
+  machine_url: string | null;
   kind: string;
   cadence: string;
   schedule_cron: string | null;
@@ -204,6 +205,7 @@ export interface ExploreSourcePayload {
   id?: string | null;
   name: string;
   url: string;
+  machine_url?: string | null;
   kind: string;
   cadence: string;
   schedule_cron?: string | null;
