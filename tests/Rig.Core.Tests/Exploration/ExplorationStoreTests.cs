@@ -646,14 +646,14 @@ public sealed class ExplorationStoreTests : IDisposable
     [Fact]
     public void Machine_url_upserts_validates_clears_matches_visits_and_syncs_bidirectionally()
     {
-        // Set & normalize machine_url on UpsertSource.
+        // Set & normalize machine_url on UpsertSource (preserves www., non-default ports, and functional query params).
         var created = Store.UpsertSource(new ExplorationSourceInput(
             Id: "fowler",
             Name: "Martin Fowler",
             Url: "https://www.martinfowler.com/",
             Kind: "feed",
             Cadence: "weekly",
-            MachineUrl: "https://www.martinfowler.com/feed.atom?utm_source=rss"));
+            MachineUrl: "https://MartinFowler.com/feed.atom/#top"));
         Assert.Equal("https://martinfowler.com", created.Url);
         Assert.Equal("https://martinfowler.com/feed.atom", created.MachineUrl);
         Assert.Equal("https://martinfowler.com/feed.atom", created.EffectiveFetchUrl);
@@ -681,23 +681,33 @@ public sealed class ExplorationStoreTests : IDisposable
         Assert.NotNull(checkedSource.LastCheckedAt);
         Assert.NotNull(checkedSource.NextCheckAt);
 
-        // Non-default port on machine_url is preserved (while still stripping trailing slash and tracking params)
-        // and matched when recording a visit against the endpoint URL.
+        // Non-default port and functional query parameters (including s, t, source) on machine_url are preserved
+        // intact for fetching and matched when recording a visit against the endpoint URL.
         var portSource = Store.UpsertSource(new ExplorationSourceInput(
             Id: "custom-port",
             Name: "Custom Port Feed",
             Url: "https://feeds.example.com/",
             Kind: "feed",
             Cadence: "daily",
-            MachineUrl: "https://feeds.example.com:8443/rss/?utm_source=agent"));
+            MachineUrl: "https://www.feeds.example.com:8443/rss/?s=compiler&t=atom&source=rss#frag"));
         Assert.Equal("https://feeds.example.com", portSource.Url);
-        Assert.Equal("https://feeds.example.com:8443/rss", portSource.MachineUrl);
-        Assert.Equal("https://feeds.example.com:8443/rss", portSource.EffectiveFetchUrl);
+        Assert.Equal("https://www.feeds.example.com:8443/rss?s=compiler&t=atom&source=rss", portSource.MachineUrl);
+        Assert.Equal("https://www.feeds.example.com:8443/rss?s=compiler&t=atom&source=rss", portSource.EffectiveFetchUrl);
 
-        var portVisit = Store.RecordVisit(new RecordVisitRequest("https://feeds.example.com:8443/rss", RecheckPolicy: "daily", Verdict: "feed"));
+        var portVisit = Store.RecordVisit(new RecordVisitRequest("https://www.feeds.example.com:8443/rss?s=compiler&t=atom&source=rss", RecheckPolicy: "daily", Verdict: "feed"));
         Assert.Equal("custom-port", portVisit.SourceId);
         Assert.NotNull(Store.GetSource("custom-port")!.LastCheckedAt);
         Assert.NotNull(Store.GetSource("custom-port")!.NextCheckAt);
+
+        // CreateOnly rejects a candidate whose machine_url matches an existing source's url or machine_url.
+        Assert.Throws<ArgumentException>(() => Store.UpsertSource(new ExplorationSourceInput(
+            Id: "dup-feed-id",
+            Name: "Dup Feed",
+            Url: "https://another-home.example.com",
+            Kind: "feed",
+            Cadence: "weekly",
+            CreateOnly: true,
+            MachineUrl: "https://martinfowler.com/feed.atom")));
 
         // Updating machine_url to whitespace clears it to null and EffectiveFetchUrl falls back to Url.
         var cleared = Store.UpsertSource(new ExplorationSourceInput(
@@ -728,13 +738,47 @@ public sealed class ExplorationStoreTests : IDisposable
         Assert.Equal("https://feeds.feedburner.com/NitoPrograms", storeB.GetSource("cleary")!.MachineUrl);
         Assert.Equal(storeA.ExportSyncPayload().Sources, storeB.ExportSyncPayload().Sources);
 
-        // Peer B explicitly clears machine_url at a newer timestamp -> propagates to peer A.
+        // A newer update from a legacy peer omitting machine_url preserves the local configured machine_url.
+        var newerLegacyOverPopulatedJson = """
+            {
+              "sources": [
+                {
+                  "id": "cleary",
+                  "name": "Stephen Cleary",
+                  "url": "https://blog.stephencleary.com",
+                  "kind": "feed",
+                  "cadence": "weekly",
+                  "schedule_cron": null,
+                  "timezone": "Europe/London",
+                  "priority": "normal",
+                  "max_items": 10,
+                  "enabled": false,
+                  "topics": "",
+                  "notes": "Paused on legacy peer",
+                  "last_checked_at": null,
+                  "next_check_at": null,
+                  "updated_at": "2026-06-15T10:05:00+00:00",
+                  "deleted_at": null
+                }
+              ],
+              "urls": []
+            }
+            """;
+        var legacyUpdatePayload = JsonSerializer.Deserialize<ExplorationSyncPayload>(newerLegacyOverPopulatedJson, SnakeJson)!;
+        _ = storeA.MergeSyncPayload(legacyUpdatePayload);
+        var clearyAfterLegacy = storeA.GetSource("cleary")!;
+        Assert.False(clearyAfterLegacy.Enabled);
+        Assert.Equal("Paused on legacy peer", clearyAfterLegacy.Notes);
+        Assert.Equal("https://feeds.feedburner.com/NitoPrograms", clearyAfterLegacy.MachineUrl);
+
+        // Peer B (upgraded) explicitly clears machine_url at a newer timestamp -> explicit null propagates to peer A.
         clockB.Advance(TimeSpan.FromMinutes(10));
         _ = storeB.UpsertSource(new ExplorationSourceInput("cleary", "Stephen Cleary", "https://blog.stephencleary.com", "blog", "weekly", MachineUrl: null));
-        _ = storeA.MergeSyncPayload(storeB.ExportSyncPayload());
+        var explicitClearWire = JsonSerializer.Serialize(storeB.ExportSyncPayload(), SnakeJson);
+        _ = storeA.MergeSyncPayload(JsonSerializer.Deserialize<ExplorationSyncPayload>(explicitClearWire, SnakeJson)!);
         Assert.Null(storeA.GetSource("cleary")!.MachineUrl);
 
-        // Backward compatibility: JSON payload from an older peer omitting machine_url deserializes and merges cleanly.
+        // Backward compatibility: JSON payload from an older peer inserting a new source without machine_url merges cleanly.
         var legacyJson = """
             {
               "sources": [

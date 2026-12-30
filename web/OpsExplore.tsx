@@ -483,6 +483,33 @@ function ExplorePage() {
   };
 
   const handleAddCandidate = (candidate: ExploreDiscoveryCandidateView, enabled: boolean) => {
+    const normalizeExactUrl = (raw: string | null | undefined): string | null => {
+      if (!raw || !raw.trim()) return null;
+      try {
+        const parsed = new URL(raw.trim());
+        const path = parsed.pathname === '/' ? '' : parsed.pathname.replace(/\/+$/, '');
+        return `${parsed.protocol.toLowerCase()}//${parsed.host.toLowerCase()}${path}${parsed.search}`;
+      } catch {
+        return raw.trim();
+      }
+    };
+    const candidateFeed = normalizeExactUrl(candidate.feed_url);
+    const duplicate = candidateFeed
+      ? sources.find(
+          (source) =>
+            normalizeExactUrl(source.url) === candidateFeed ||
+            normalizeExactUrl(source.machine_url) === candidateFeed,
+        )
+      : undefined;
+    if (duplicate) {
+      toast.show({
+        title: `Feed already tracked by ${duplicate.name}`,
+        description: candidate.feed_url ?? candidate.candidate_url,
+        intent: 'danger',
+      });
+      return;
+    }
+
     setBusy(`discover-add:${candidate.host}`);
     const fallbackId = candidate.host
       .trim()

@@ -700,13 +700,20 @@ public sealed class ExplorationDiscoveryTests : IDisposable
         Assert.Equal("https://beta-site.example.com", store.GetSource("beta-site_example_com")!.Url);
         Assert.Equal("https://feeds.feedburner.com/beta", store.GetSource("beta-site_example_com")!.MachineUrl);
 
-        // Exact duplicate machine_url is blocked, whereas another unrelated blog on feeds.feedburner.com is allowed.
+        // Exact duplicate machine_url is blocked (both by FilterKnownCandidates and ProposeCandidates),
+        // whereas another unrelated blog on feeds.feedburner.com or a distinct query string with trailing ';' is allowed.
+        _ = store.UpsertSource(new ExplorationSourceInput("punct-base", "Punct Base", "https://punct-base.example.com/rss?tag=systems", "feed", "weekly"));
         var duplicateFeedCandidates = new List<DiscoveryCandidate>
         {
             new("mirror-alpha.example.com", "Mirror Alpha", "https://mirror-alpha.example.com", "feed", 2, 4, [], [], "vault", "dup feed", FeedUrl: "https://feeds.feedburner.com/alpha", FeedDetected: true),
             new("gamma-site.example.com", "Gamma", "https://gamma-site.example.com", "feed", 2, 4, [], [], "vault", "gamma", FeedUrl: "https://feeds.feedburner.com/gamma", FeedDetected: true),
+            new("punct-semi.example.com", "Punct Semi", "https://punct-semi.example.com", "feed", 2, 4, [], [], "vault", "semicolon query", FeedUrl: "https://punct-base.example.com/rss?tag=systems;", FeedDetected: true),
         };
-        Assert.Equal(["gamma-site_example_com"], ExplorationDiscovery.ProposeCandidates(store, duplicateFeedCandidates, maxPropose: 5));
+        var (filteredCandidates, excludedAfterProbe) = ExplorationDiscovery.FilterKnownCandidates(store, duplicateFeedCandidates);
+        Assert.Equal(1, excludedAfterProbe);
+        Assert.Equal(["gamma-site.example.com", "punct-semi.example.com"], filteredCandidates.Select(c => c.Host).ToArray());
+        Assert.Equal(["gamma-site_example_com", "punct-semi_example_com"], ExplorationDiscovery.ProposeCandidates(store, duplicateFeedCandidates, maxPropose: 5));
+        Assert.Equal("https://punct-base.example.com/rss?tag=systems;", store.GetSource("punct-semi_example_com")!.MachineUrl);
 
         // Discovery excludes exact MachineUrl (e.g. feeds.feedburner.com/alpha) without blocking other FeedBurner URLs.
         _ = store.RecordVisit(new RecordVisitRequest("https://feeds.feedburner.com/alpha", Verdict: "kept"));

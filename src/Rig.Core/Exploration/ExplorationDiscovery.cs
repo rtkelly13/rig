@@ -775,7 +775,7 @@ public sealed partial class ExplorationDiscovery
                 continue;
             }
 
-            var normalizedCandidateUrl = TryNormalizeCleanUrl(candidate.CandidateUrl);
+            var normalizedCandidateUrl = TryNormalizeExactHttpUrl(candidate.CandidateUrl);
             if (normalizedCandidateUrl is not null && knownUrls.Contains(normalizedCandidateUrl))
             {
                 continue;
@@ -784,7 +784,7 @@ public sealed partial class ExplorationDiscovery
             var machineUrl = candidate.FeedDetected && !string.IsNullOrWhiteSpace(candidate.FeedUrl)
                 ? candidate.FeedUrl
                 : null;
-            var normalizedMachineUrl = machineUrl is not null ? TryNormalizeCleanUrlWithPort(machineUrl) : null;
+            var normalizedMachineUrl = TryNormalizeExactMachineUrl(machineUrl);
             if (normalizedMachineUrl is not null && knownUrls.Contains(normalizedMachineUrl))
             {
                 continue;
@@ -811,6 +811,46 @@ public sealed partial class ExplorationDiscovery
         }
 
         return store.ProposeSources(proposals, maxPropose);
+    }
+
+    /// <summary>
+    /// Filters probed candidates against existing and tombstoned sources in <paramref name="store"/>, excluding any
+    /// candidate whose normalized homepage URL, homepage host, or probed feed URL matches an already tracked source
+    /// while leaving unrelated feeds on shared feed-proxy hosts intact.
+    /// </summary>
+    public static (IReadOnlyList<DiscoveryCandidate> Candidates, int ExcludedCount) FilterKnownCandidates(
+        ExplorationStore store,
+        IReadOnlyList<DiscoveryCandidate> candidates)
+    {
+        ArgumentNullException.ThrowIfNull(store);
+        ArgumentNullException.ThrowIfNull(candidates);
+        if (candidates.Count == 0)
+        {
+            return (candidates, 0);
+        }
+
+        var (knownHosts, knownUrls) = ReadKnownSources(store);
+        var kept = new List<DiscoveryCandidate>(candidates.Count);
+        var excluded = 0;
+        foreach (var candidate in candidates)
+        {
+            var normalizedHost = NormalizeHost(candidate.Host);
+            var normalizedCandidateUrl = TryNormalizeExactHttpUrl(candidate.CandidateUrl);
+            var normalizedFeedUrl = candidate.FeedDetected && !string.IsNullOrWhiteSpace(candidate.FeedUrl)
+                ? TryNormalizeExactMachineUrl(candidate.FeedUrl)
+                : null;
+            if ((normalizedHost.Length > 0 && knownHosts.Contains(normalizedHost))
+                || (normalizedCandidateUrl is not null && knownUrls.Contains(normalizedCandidateUrl))
+                || (normalizedFeedUrl is not null && knownUrls.Contains(normalizedFeedUrl)))
+            {
+                excluded++;
+                continue;
+            }
+
+            kept.Add(candidate);
+        }
+
+        return (kept, excluded);
     }
 
     /// <summary>
@@ -1554,16 +1594,28 @@ public sealed partial class ExplorationDiscovery
         return normalized.Length > 0 && UrlNormalization.IsHttp(normalized) ? normalized : null;
     }
 
-    private static string? TryNormalizeCleanUrlWithPort(string raw)
+    private static string? TryNormalizeExactHttpUrl(string? raw)
     {
-        var cleaned = TrimTrailingUrlPunctuation(raw.Trim());
-        if (cleaned.Length == 0)
+        try
+        {
+            return ExplorationVocabulary.NormalizeHttpUrl(raw);
+        }
+        catch (ArgumentException)
         {
             return null;
         }
+    }
 
-        var normalized = UrlNormalization.TryNormalizeWithPort(cleaned);
-        return normalized.Length > 0 && UrlNormalization.IsHttp(normalized) ? normalized : null;
+    private static string? TryNormalizeExactMachineUrl(string? raw)
+    {
+        try
+        {
+            return ExplorationVocabulary.NormalizeOptionalHttpUrl(raw);
+        }
+        catch (ArgumentException)
+        {
+            return null;
+        }
     }
 
     private static string[] ExtractFolderSegments(string relativePath)

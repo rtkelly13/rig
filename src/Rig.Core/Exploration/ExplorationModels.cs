@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using Rig.Core.Text;
@@ -103,8 +104,8 @@ public static partial class ExplorationVocabulary
     }
 
     /// <summary>
-    /// Normalizes an optional HTTP(S) machine/endpoint URL while preserving explicit non-default ports,
-    /// returning null when null or whitespace.
+    /// Validates and normalizes an optional HTTP(S) machine/endpoint URL while preserving explicit non-default ports,
+    /// <c>www.</c> subdomains, and all functional query parameters, returning null when null or whitespace.
     /// </summary>
     /// <exception cref="ArgumentException">The URL is non-empty and malformed or not HTTP(S).</exception>
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1054", Justification = "URLs are kept as text; System.Uri validates them.")]
@@ -116,10 +117,19 @@ public static partial class ExplorationVocabulary
             return null;
         }
 
-        var normalized = UrlNormalization.TryNormalizeWithPort(rawUrl.Trim());
-        return normalized.Length > 0 && UrlNormalization.IsHttp(normalized)
-            ? normalized
-            : throw new ArgumentException($"Expected an http or https URL: {rawUrl}", nameof(rawUrl));
+        var trimmed = rawUrl.Trim();
+        if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var uri)
+            || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps)
+            || string.IsNullOrWhiteSpace(uri.Host))
+        {
+            throw new ArgumentException($"Expected an http or https URL: {rawUrl}", nameof(rawUrl));
+        }
+
+        var scheme = uri.Scheme.ToLowerInvariant();
+        var host = uri.Host.ToLowerInvariant();
+        var authority = uri.IsDefaultPort ? host : $"{host}:{uri.Port}";
+        var path = uri.AbsolutePath == "/" ? string.Empty : uri.AbsolutePath.TrimEnd('/');
+        return $"{scheme}://{authority}{path}{uri.Query}";
     }
 
     /// <summary>Validates and normalizes a sync peer base URL (HTTP/HTTPS, trimming trailing slashes).</summary>
@@ -206,6 +216,7 @@ public static partial class ExplorationVocabulary
 }
 
 /// <summary>A configured exploration website stored in <c>exploration_sources</c>.</summary>
+[JsonConverter(typeof(ExplorationSourceJsonConverter))]
 [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1054", Justification = "Stored normalized URL text.")]
 [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1056", Justification = "Stored normalized URL text.")]
 public sealed record ExplorationSource(
@@ -225,11 +236,138 @@ public sealed record ExplorationSource(
     string? NextCheckAt,
     string UpdatedAt,
     string? DeletedAt = null,
-    string? MachineUrl = null)
+    string? MachineUrl = null,
+    [property: JsonIgnore] bool HasMachineUrl = true)
 {
     /// <summary>The URL agents should fetch: <see cref="MachineUrl"/> when provided, otherwise <see cref="Url"/>.</summary>
     [JsonIgnore]
     public string EffectiveFetchUrl => MachineUrl ?? Url;
+}
+
+/// <summary>
+/// JSON converter for <see cref="ExplorationSource"/> that tracks whether <c>machine_url</c> was present in an
+/// incoming sync payload so legacy peers omitting the field never clear a configured <c>machine_url</c>.
+/// </summary>
+public sealed class ExplorationSourceJsonConverter : JsonConverter<ExplorationSource>
+{
+    /// <inheritdoc />
+    public override ExplorationSource? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        if (reader.TokenType == JsonTokenType.Null)
+        {
+            return null;
+        }
+
+        using var document = JsonDocument.ParseValue(ref reader);
+        var root = document.RootElement;
+        if (root.ValueKind != JsonValueKind.Object)
+        {
+            throw new JsonException("Expected a JSON object for ExplorationSource.");
+        }
+
+        var hasMachineUrl = root.TryGetProperty("machine_url", out var machineEl);
+        var machineUrl = hasMachineUrl ? ReadStringOrNull(machineEl, "machine_url") : null;
+
+        return new ExplorationSource(
+            Id: ReadRequiredString(root, "id"),
+            Name: ReadRequiredString(root, "name"),
+            Url: ReadRequiredString(root, "url"),
+            Kind: ReadRequiredString(root, "kind"),
+            Cadence: ReadRequiredString(root, "cadence"),
+            ScheduleCron: ReadOptionalString(root, "schedule_cron"),
+            Timezone: ReadRequiredString(root, "timezone"),
+            Priority: ReadRequiredString(root, "priority"),
+            MaxItems: ReadRequiredInt(root, "max_items"),
+            Enabled: ReadRequiredBool(root, "enabled"),
+            Topics: ReadRequiredString(root, "topics"),
+            Notes: ReadRequiredString(root, "notes"),
+            LastCheckedAt: ReadOptionalString(root, "last_checked_at"),
+            NextCheckAt: ReadOptionalString(root, "next_check_at"),
+            UpdatedAt: ReadRequiredString(root, "updated_at"),
+            DeletedAt: ReadOptionalString(root, "deleted_at"),
+            MachineUrl: machineUrl,
+            HasMachineUrl: hasMachineUrl);
+    }
+
+    /// <inheritdoc />
+    public override void Write(Utf8JsonWriter writer, ExplorationSource value, JsonSerializerOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(writer);
+        ArgumentNullException.ThrowIfNull(value);
+
+        writer.WriteStartObject();
+        writer.WriteString("id", value.Id);
+        writer.WriteString("name", value.Name);
+        writer.WriteString("url", value.Url);
+        writer.WriteString("kind", value.Kind);
+        writer.WriteString("cadence", value.Cadence);
+        WriteNullableString(writer, "schedule_cron", value.ScheduleCron);
+        writer.WriteString("timezone", value.Timezone);
+        writer.WriteString("priority", value.Priority);
+        writer.WriteNumber("max_items", value.MaxItems);
+        writer.WriteBoolean("enabled", value.Enabled);
+        writer.WriteString("topics", value.Topics);
+        writer.WriteString("notes", value.Notes);
+        WriteNullableString(writer, "last_checked_at", value.LastCheckedAt);
+        WriteNullableString(writer, "next_check_at", value.NextCheckAt);
+        writer.WriteString("updated_at", value.UpdatedAt);
+        WriteNullableString(writer, "deleted_at", value.DeletedAt);
+        WriteNullableString(writer, "machine_url", value.MachineUrl);
+        writer.WriteEndObject();
+    }
+
+    private static string ReadRequiredString(JsonElement root, string name)
+    {
+        if (!root.TryGetProperty(name, out var prop) || prop.ValueKind != JsonValueKind.String)
+        {
+            throw new JsonException($"Expected string property '{name}'.");
+        }
+
+        return prop.GetString()!;
+    }
+
+    private static string? ReadOptionalString(JsonElement root, string name) =>
+        root.TryGetProperty(name, out var prop) ? ReadStringOrNull(prop, name) : null;
+
+    private static string? ReadStringOrNull(JsonElement prop, string name) =>
+        prop.ValueKind switch
+        {
+            JsonValueKind.Null => null,
+            JsonValueKind.String => prop.GetString(),
+            _ => throw new JsonException($"Expected string or null property '{name}'."),
+        };
+
+    private static int ReadRequiredInt(JsonElement root, string name)
+    {
+        if (!root.TryGetProperty(name, out var prop) || prop.ValueKind != JsonValueKind.Number || !prop.TryGetInt32(out var value))
+        {
+            throw new JsonException($"Expected integer property '{name}'.");
+        }
+
+        return value;
+    }
+
+    private static bool ReadRequiredBool(JsonElement root, string name)
+    {
+        if (!root.TryGetProperty(name, out var prop) || prop.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+        {
+            throw new JsonException($"Expected boolean property '{name}'.");
+        }
+
+        return prop.GetBoolean();
+    }
+
+    private static void WriteNullableString(Utf8JsonWriter writer, string name, string? value)
+    {
+        if (value is null)
+        {
+            writer.WriteNull(name);
+        }
+        else
+        {
+            writer.WriteString(name, value);
+        }
+    }
 }
 
 /// <summary>Input fields for creating or updating an exploration source.</summary>

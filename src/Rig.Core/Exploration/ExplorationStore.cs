@@ -299,9 +299,27 @@ public sealed class ExplorationStore
 
         // Only active rows carry forward last_checked_at; resurrecting a tombstone starts fresh.
         var existing = ReadSourceById(connection, id, tx);
-        if (input.CreateOnly && (existing is not null || HasAnySourceId(connection, tx, id)))
+        if (input.CreateOnly)
         {
-            throw new ArgumentException($"A source with id '{id}' already exists.", nameof(input));
+            if (existing is not null || HasAnySourceId(connection, tx, id))
+            {
+                throw new ArgumentException($"A source with id '{id}' already exists.", nameof(input));
+            }
+
+            var exactUrlOwner = FindAnySourceIdByUrlOrMachineUrl(connection, tx, normalizedUrl);
+            if (exactUrlOwner is not null)
+            {
+                throw new ArgumentException($"A source with URL '{normalizedUrl}' already exists (id: {exactUrlOwner}).", nameof(input));
+            }
+
+            if (normalizedMachineUrl is not null)
+            {
+                var machineOwner = FindAnySourceIdByUrlOrMachineUrl(connection, tx, normalizedMachineUrl);
+                if (machineOwner is not null)
+                {
+                    throw new ArgumentException($"A source with machine URL '{normalizedMachineUrl}' already exists (id: {machineOwner}).", nameof(input));
+                }
+            }
         }
 
         var lastCheckedAt = existing?.LastCheckedAt;
@@ -938,7 +956,7 @@ public sealed class ExplorationStore
         {
             mergedById[remote.Id] = mergedById.TryGetValue(remote.Id, out var existing)
                 ? MergeSource(existing, remote)
-                : remote;
+                : remote with { HasMachineUrl = true };
         }
 
         // Resolve any active URL collisions across distinct IDs deterministically so the partial unique index
@@ -1079,11 +1097,16 @@ public sealed class ExplorationStore
         }
 
         var (winner, loser) = SourcePrecedenceComparer.Instance.Compare(a, b) >= 0 ? (a, b) : (b, a);
+        // Preserve a configured machine_url when a newer update comes from a legacy peer that omitted machine_url,
+        // while allowing explicit nulls from upgraded peers (HasMachineUrl == true) to clear it.
+        var mergedMachineUrl = !winner.HasMachineUrl && loser.HasMachineUrl
+            ? loser.MachineUrl
+            : winner.MachineUrl;
         if (winner.DeletedAt is null && loser.DeletedAt is not null)
         {
             // Resurrecting a previously tombstoned source starts with fresh scheduling; never carry pre-deletion
             // last_checked_at / next_check_at from an older tombstone into the recreated active row.
-            return winner;
+            return winner with { MachineUrl = mergedMachineUrl, HasMachineUrl = true };
         }
 
         var mergedLastChecked = MaxTimestamp(winner.LastCheckedAt, loser.LastCheckedAt);
@@ -1126,8 +1149,10 @@ public sealed class ExplorationStore
 
         return winner with
         {
+            MachineUrl = mergedMachineUrl,
             LastCheckedAt = mergedLastChecked,
             NextCheckAt = mergedNextCheck,
+            HasMachineUrl = true,
         };
     }
 
@@ -1224,7 +1249,8 @@ public sealed class ExplorationStore
             NextCheckAt: nextCheck,
             UpdatedAt: updatedAt,
             DeletedAt: deletedAt,
-            MachineUrl: normalizedMachineUrl);
+            MachineUrl: normalizedMachineUrl,
+            HasMachineUrl: source.HasMachineUrl);
     }
 
     private static ExploredUrl NormalizeSyncUrl(ExploredUrl url, string fallbackNowIso)
@@ -1537,6 +1563,15 @@ public sealed class ExplorationStore
         command.CommandText = "SELECT 1 FROM exploration_sources WHERE id = $id LIMIT 1";
         command.Parameters.AddWithValue("$id", id);
         return command.ExecuteScalar() is not null;
+    }
+
+    private static string? FindAnySourceIdByUrlOrMachineUrl(SqliteConnection connection, SqliteTransaction tx, string url)
+    {
+        using var command = connection.CreateCommand();
+        command.Transaction = tx;
+        command.CommandText = "SELECT id FROM exploration_sources WHERE url = $url OR machine_url = $url ORDER BY id ASC LIMIT 1";
+        command.Parameters.AddWithValue("$url", url);
+        return command.ExecuteScalar() as string;
     }
 
     private static ExploredUrl? ReadUrlByNormalized(SqliteConnection connection, string normalizedUrl, SqliteTransaction? tx = null)

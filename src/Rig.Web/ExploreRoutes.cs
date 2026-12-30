@@ -276,9 +276,12 @@ internal static class ExploreRoutes
                 discovered = ExplorationDiscovery.DiscoverFromExplored(store, options);
             }
 
-            var candidates = request.ProbeFeeds == true
+            var probed = request.ProbeFeeds == true
                 ? await discoverer.ProbeCandidatesAsync(discovered.Candidates, context.RequestAborted).ConfigureAwait(false)
                 : discovered.Candidates;
+            var (candidates, excludedAfterProbe) = request.ProbeFeeds == true
+                ? ExplorationDiscovery.FilterKnownCandidates(store, probed)
+                : (probed, 0);
 
             var proposedIds = request.Propose == true
                 ? ExplorationDiscovery.ProposeCandidates(store, candidates, maxPropose)
@@ -289,6 +292,7 @@ internal static class ExploreRoutes
                 CandidatesFound = candidates.Count,
                 FeedsDetected = candidates.Count(c => c.FeedDetected),
                 ProposedCount = proposedIds.Count,
+                ExcludedExisting = discovered.Stats.ExcludedExisting + excludedAfterProbe,
             };
 
             return OpsJson.Ok(context, new ExploreDiscoverAnswer(candidates, proposedIds, stats));

@@ -535,9 +535,12 @@ internal sealed class ExploreHandler(ExploreHost host, TextWriter output, TextWr
                 discovered = ExplorationDiscovery.DiscoverFromExplored(_store, options);
             }
 
-            var candidates = command.ProbeFeeds
+            var probed = command.ProbeFeeds
                 ? await discovery.ProbeCandidatesAsync(discovered.Candidates, context.CancellationToken).ConfigureAwait(false)
                 : discovered.Candidates;
+            var (candidates, excludedAfterProbe) = command.ProbeFeeds
+                ? ExplorationDiscovery.FilterKnownCandidates(_store, probed)
+                : (probed, 0);
 
             var proposedIds = command.Propose
                 ? ExplorationDiscovery.ProposeCandidates(_store, candidates, command.MaxPropose)
@@ -554,6 +557,7 @@ internal sealed class ExploreHandler(ExploreHost host, TextWriter output, TextWr
                     CandidatesFound = candidates.Count,
                     FeedsDetected = feedsDetected,
                     ProposedCount = proposedIds.Count,
+                    ExcludedExisting = discovered.Stats.ExcludedExisting + excludedAfterProbe,
                 });
 
             if (command.AsJson)
