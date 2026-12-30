@@ -10,8 +10,8 @@ public sealed class FrontendAssetsTests
     {
         var content = Read("index.html");
 
-        // The midnight theme and the bracketed headers.
-        Assert.Contains("data-theme=\"midnight\"", content, StringComparison.Ordinal);
+        // The slate theme and the bracketed headers.
+        Assert.Contains("data-theme=\"slate\"", content, StringComparison.Ordinal);
         Assert.Contains("id=\"view-workbench\"", content, StringComparison.Ordinal);
         Assert.Contains("[ REFERENCE_SEQUENCE ]", content, StringComparison.Ordinal);
         Assert.Contains("[ PRODUCTION_CUTS ]", content, StringComparison.Ordinal);

@@ -2,6 +2,7 @@ import {
   Button,
   Input,
   Select,
+  ShellPage,
   layoutServiceGraph,
 } from '@rtkelly-labs/design-system';
 import { useEffect, useMemo, useState } from 'react';
@@ -134,43 +135,13 @@ export function Estate({ route, state }: { route: Route; state: QueueState }) {
     </a>
   );
   return (
-    <section className="estate-page" aria-labelledby="estate-title">
-      <div className="estate-toolbar">
-        <div>
-          <h1 id="estate-title">Estate Managed Repositories</h1>
-          <p>
-            {graph
-              ? `${graph.projects.length} repositories · ${graph.dependencies.length} dependency records`
-              : 'Loading estate connectivity…'}
-          </p>
-        </div>
-        <Button
-          size="sm"
-          variant="inverse"
-          className="quiet-button"
-          href="/estate/operations"
-          onClick={(event) => {
-            if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-            event.preventDefault();
-            navigate('/estate/operations');
-          }}
-        >
-          Operations
-        </Button>
-        <Button
-          size="sm"
-          variant="inverse"
-          className="quiet-button"
-          href="/triage/inbox"
-          onClick={(event) => {
-            if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-            event.preventDefault();
-            navigate('/triage/inbox');
-          }}
-        >
-          All-repository inbox
-          <Icon name="queue" />
-        </Button>
+    <ShellPage
+      title="Estate Managed Repositories"
+      count={graph?.projects.length}
+      layout="panes"
+      className="estate-page"
+      actions={
+      <>
         <Button
           size="sm"
           variant="inverse"
@@ -193,7 +164,10 @@ export function Estate({ route, state }: { route: Route; state: QueueState }) {
           <Icon name="refresh" />
           Refresh triage
         </Button>
-      </div>
+      </>
+      }
+    >
+      <div className="estate-body">
       {state.error ? (
         <p role="alert" className="operation-message error-message">
           {state.error}
@@ -537,6 +511,7 @@ export function Estate({ route, state }: { route: Route; state: QueueState }) {
           ))}
         </aside>
       </div>
-    </section>
+      </div>
+    </ShellPage>
   );
 }

@@ -74,7 +74,7 @@ public sealed class InboxStackTests(BrowserFixture fixture) : InboxTest(fixture)
         await Expect(Page.Locator(".queue-row")).ToHaveCountAsync(1);
         await Expect(Page.Locator(".queue-group-toggle")).ToContainTextAsync("Failed checks");
         await Expect(Page).ToHaveURLAsync(Origin + "/triage/inbox/owner/repo/2?action=checks-failed&group=action");
-        await Page.Link("Issues").ClickAsync();
+        await Page.GoToAsync("Issues");
         await Page.Locator(".queue-row").ClickAsync();
         await Expect(Page.GetByLabel("Action signals").Text("Assign owner")).ToBeVisibleAsync();
         await Expect(Page.GetByLabel("Action signals").Text("Set priority")).ToBeVisibleAsync();
@@ -126,7 +126,7 @@ public sealed class InboxStackTests(BrowserFixture fixture) : InboxTest(fixture)
         await Page.ViewportAsync(1280, 720);
         await Page.GotoAsync(Origin + "/triage/inbox/owner/repo/1");
         await Expect(Page.Heading("Fix the first issue")).ToBeVisibleAsync();
-        var toolbar = await Page.Locator(".workspace-toolbar").BoxAsync();
+        var toolbar = await Page.Locator("[data-slot=shell-page-header]").BoxAsync();
         var pane = Page.Locator(".detail-pane");
         await pane.HoverAsync();
         await Page.Mouse.WheelAsync(0, 600);
@@ -134,10 +134,10 @@ public sealed class InboxStackTests(BrowserFixture fixture) : InboxTest(fixture)
         await Page.Locator(".queue-list").HoverAsync();
         await Page.Mouse.WheelAsync(0, 600);
         await Expect(Page.Locator(".queue-list")).ToHaveJSPropertyAsync("scrollTop", 600);
-        await Page.Locator(".workspace-toolbar").HoverAsync();
+        await Page.Locator("[data-slot=shell-page-header]").HoverAsync();
         await Page.Mouse.WheelAsync(0, 2000);
-        await AssertSameBoxAsync(toolbar, Page.Locator(".workspace-toolbar"));
-        foreach (var selector in new[] { ".app-content", ".triage-page" })
+        await AssertSameBoxAsync(toolbar, Page.Locator("[data-slot=shell-page-header]"));
+        foreach (var selector in new[] { "[data-slot=index-shell-sheet]", ".triage-page" })
         {
             await Page.Locator(selector).EvaluateAsync("element => element.scrollTop = 200");
             await Expect(Page.Locator(selector)).ToHaveJSPropertyAsync("scrollTop", 0);
@@ -145,7 +145,7 @@ public sealed class InboxStackTests(BrowserFixture fixture) : InboxTest(fixture)
 
         await Page.Button("Focus view").ClickAsync();
         await Expect(pane).ToHaveJSPropertyAsync("scrollTop", 600);
-        await AssertSameBoxAsync(toolbar, Page.Locator(".workspace-toolbar"));
+        await AssertSameBoxAsync(toolbar, Page.Locator("[data-slot=shell-page-header]"));
     }
 
     [Fact]

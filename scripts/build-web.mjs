@@ -45,6 +45,15 @@ for (const [source, committed] of stylesheets) {
   if (tailwind.status !== 0) process.exit(tailwind.status || 1);
 }
 const assets = [
+  ['@fontsource/barlow/files/barlow-latin-400-normal.woff2', 'barlow-400.woff2'],
+  ['@fontsource/barlow/files/barlow-latin-500-normal.woff2', 'barlow-500.woff2'],
+  ['@fontsource/barlow/files/barlow-latin-600-normal.woff2', 'barlow-600.woff2'],
+  ['@fontsource/barlow/files/barlow-latin-700-normal.woff2', 'barlow-700.woff2'],
+  ['@fontsource/jetbrains-mono/files/jetbrains-mono-latin-400-normal.woff2', 'jetbrains-mono-400.woff2'],
+  ['@fontsource/jetbrains-mono/files/jetbrains-mono-latin-600-normal.woff2', 'jetbrains-mono-600.woff2'],
+  ['@fontsource/barlow/LICENSE', 'barlow.LICENSE.txt'],
+  ['@fontsource/jetbrains-mono/LICENSE', 'jetbrains-mono.LICENSE.txt'],
+  // The C4 viewer sets its text in these by name.
   ['@fontsource-variable/inter/files/inter-latin-wght-normal.woff2', 'inter.woff2'],
   ['@fontsource-variable/space-grotesk/files/space-grotesk-latin-wght-normal.woff2', 'display.woff2'],
   ['@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-400-normal.woff2', 'mono.woff2'],

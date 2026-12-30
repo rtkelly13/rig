@@ -1294,8 +1294,10 @@ function ExplorePage() {
       </PanelState>
 
       <AlertDialog
-        isOpen={pendingDelete !== null}
-        onClose={() => setPendingDelete(null)}
+        open={pendingDelete !== null}
+        onOpenChange={(open) => {
+          if (!open) setPendingDelete(null);
+        }}
         onConfirm={handleDelete}
         title={pendingDelete ? `Delete ${pendingDelete.name}?` : 'Delete website?'}
         confirmLabel="Delete"

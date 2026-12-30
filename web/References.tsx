@@ -1,4 +1,4 @@
-import { Badge, Input } from '@rtkelly-labs/design-system';
+import { Badge, Input, ShellPage } from '@rtkelly-labs/design-system';
 import { references } from './referenceCatalog';
 import { updateQuery } from './router';
 import type { Route } from './router';
@@ -15,15 +15,8 @@ export function References({ route }: { route: Route }) {
         .includes(search.toLowerCase()),
   );
   return (
-    <section className="reference-page" aria-labelledby="reference-title">
-      <div className="page-heading">
-        <div>
-          <span className="eyebrow">Design library</span>
-          <h1 id="reference-title">Triage interface catalogue</h1>
-          <p>Inbox and review interfaces: patterns to study and apply in rig.</p>
-        </div>
-        <Badge accent="quiet">{references.length} references</Badge>
-      </div>
+    <ShellPage title="Triage interface catalogue" count={references.length} className="reference-page">
+      <p className="text-content-muted">Inbox and review interfaces: patterns to study and apply in rig.</p>
       <div className="reference-intro">
         <Icon name="book" />
         <p>
@@ -123,6 +116,6 @@ export function References({ route }: { route: Route }) {
         Diagrams are original schematic studies, not product screenshots. Sources link to the official product
         documentation and UI examples.
       </p>
-    </section>
+    </ShellPage>
   );
 }

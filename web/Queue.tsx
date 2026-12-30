@@ -1,4 +1,4 @@
-import { Button } from '@rtkelly-labs/design-system';
+import { Button, ShellPage } from '@rtkelly-labs/design-system';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { filterEntries, inView, readiness, ref } from './model';
 import type { Entry } from './model';
@@ -133,7 +133,7 @@ export function Queue({ route, state }: { route: Route; state: QueueState }) {
       const target = event.target;
       if (
         (target instanceof Element &&
-          target.closest('dialog, [role="dialog"], [role="listbox"]')) ||
+          target.closest('dialog, [role="dialog"], [role="listbox"], [data-slot="index-shell-nav"]')) ||
         event.ctrlKey ||
         event.metaKey ||
         event.altKey ||
@@ -161,15 +161,14 @@ export function Queue({ route, state }: { route: Route; state: QueueState }) {
   }, [ordered, route.selected, select, focused, selected, queueUrl]);
 
   return (
-    <section
+    <ShellPage
+      title={titles[view]}
+      count={all.length}
+      layout="panes"
       className={`triage-page ${selected ? 'has-selection' : ''}`}
-      data-layout={focused ? 'focus' : 'split'}
-      aria-labelledby="queue-title"
-    >
-      <div className="workspace-toolbar">
-        <h1 id="queue-title">
-          {titles[view]} <span>{all.length}</span>
-        </h1>
+      data-view={focused ? 'focus' : 'split'}
+      context={
+      <>
         <QueueScope route={route} entries={state.entries} />
         {selected ? (
           <div className="reading-controls">
@@ -233,7 +232,10 @@ export function Queue({ route, state }: { route: Route; state: QueueState }) {
           <Icon name="refresh" />
           Refresh estate
         </Button>
-      </div>
+      </>
+      }
+    >
+      <div className="triage-body">
       {state.error ? (
         <div role="alert" className="operation-message error-message">
           <strong>Could not complete the operation.</strong> {state.error} Your saved history is
@@ -375,6 +377,7 @@ export function Queue({ route, state }: { route: Route; state: QueueState }) {
           </div>
         )}
       </div>
-    </section>
+      </div>
+    </ShellPage>
   );
 }

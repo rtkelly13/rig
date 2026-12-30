@@ -213,8 +213,8 @@ function TrimPage() {
         }
       </PanelState>
       <AlertDialog
-        isOpen={confirming}
-        onClose={() => setConfirming(false)}
+        open={confirming}
+        onOpenChange={setConfirming}
         onConfirm={apply}
         title={`Delete ${chosen.length} directories?`}
         confirmLabel="Trim"

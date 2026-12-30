@@ -7,7 +7,7 @@ namespace Rig.Web.BrowserTests;
 internal static class Dsl
 {
     /// <summary>The themes the app ships and the tests walk through.</summary>
-    public static IReadOnlyList<string> Themes { get; } = ["midnight", "sketch"];
+    public static IReadOnlyList<string> Themes { get; } = ["slate", "sketch"];
 
     public static ILocator Button(this IPage scope, string name, bool exact = true) => scope.GetByRole(AriaRole.Button, new() { Name = name, Exact = exact });
 
@@ -46,4 +46,18 @@ internal static class Dsl
     public static async Task<LocatorBoundingBoxResult> BoxAsync(this ILocator locator) => await locator.BoundingBoxAsync() ?? throw new InvalidOperationException($"{locator} has no box.");
 
     public static Task UseThemeAsync(this IPage page, string theme) => page.EvaluateAsync("theme => document.documentElement.dataset.theme = theme", theme);
+
+    /// <summary>Opens rig's one menu, from the corner of the page, and returns it.</summary>
+    public static async Task<ILocator> OpenMenuAsync(this IPage page)
+    {
+        await page.Button("Rig menu", exact: false).ClickAsync();
+        return page.GetByRole(AriaRole.Navigation, new() { Name = "Rig menu", Exact = true });
+    }
+
+    /// <summary>Goes to a page through the menu.</summary>
+    public static async Task GoToAsync(this IPage page, string name) => await (await page.OpenMenuAsync()).Entry(name).ClickAsync();
+
+    /// <summary>A page's link in the menu, whose name ends with how many things wait there.</summary>
+    public static ILocator Entry(this ILocator menu, string name) =>
+        menu.GetByRole(AriaRole.Link, new() { NameRegex = new Regex($"^{Regex.Escape(name)}( [0-9]+)?$", RegexOptions.None, TimeSpan.FromSeconds(1)) });
 }

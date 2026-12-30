@@ -36,7 +36,7 @@ public sealed partial class DesignTokensTests
         { "<span>&#128204; Canonical</span>", [] },
         { "<a href=\"#add-row\">", [] },
         { "<a className=\"[&_svg]:size-3\">", [] },
-        { "[data-theme=\"midnight\"] .c4-top {", [] },
+        { "[data-theme=\"slate\"] .c4-top {", [] },
         { "color: #0a0a1a;", ["#0a0a1a"] },
         { "background: rgba(34, 211, 238, 0.12);", ["rgba("] },
         { "fill: hsl(10 20% 30%);", ["hsl("] },

@@ -4,7 +4,7 @@ using static Microsoft.Playwright.Assertions;
 
 namespace Rig.Web.BrowserTests;
 
-/// <summary>The inbox workspace's layout: resizable panes, the collapsible rail, focus view and the queue's filters.</summary>
+/// <summary>The inbox workspace's layout: resizable panes, the one menu, focus view and the queue's filters.</summary>
 public sealed class InboxLayoutTests(BrowserFixture fixture) : InboxTest(fixture)
 {
     private const string Popup = "[data-slot=\"select-popup\"]";
@@ -18,18 +18,13 @@ public sealed class InboxLayoutTests(BrowserFixture fixture) : InboxTest(fixture
         await Expect(title).ToHaveAttributeAsync("href", "https://github.com/owner/repo/pull/1");
         await Expect(title).ToHaveAttributeAsync("target", "_blank");
         await Expect(Page.Link("Open PR on GitHub")).ToHaveAttributeAsync("href", "https://github.com/owner/repo/pull/1");
-        await Page.Button("Expand sidebar").ClickAsync();
         var initial = await Page.Locator(".detail-pane").BoxAsync();
-        await Page.Button("Collapse sidebar").ClickAsync();
-        await Expect(Page.Button("Expand sidebar")).ToHaveAttributeAsync("aria-expanded", "false");
-        var expanded = await Page.Locator(".detail-pane").BoxAsync();
-        Assert.True(expanded.Width > initial.Width);
         var separator = Page.GetByRole(AriaRole.Separator, new() { Name = "Resize item list" });
         await separator.FocusAsync();
         await Page.Keyboard.PressAsync("Home");
         await Expect(separator).ToHaveAttributeAsync("aria-valuenow", "260");
         var wider = await Page.Locator(".detail-pane").BoxAsync();
-        Assert.True(wider.Width > expanded.Width);
+        Assert.True(wider.Width > initial.Width);
         var handle = await separator.BoxAsync();
         await Page.Mouse.MoveAsync(handle.X + (handle.Width / 2), handle.Y + 30);
         await Page.Mouse.DownAsync();
@@ -40,14 +35,14 @@ public sealed class InboxLayoutTests(BrowserFixture fixture) : InboxTest(fixture
         Assert.True(int.Parse(widthAfterDrag!, System.Globalization.CultureInfo.InvariantCulture) > 260);
         await Page.ReloadAsync();
         await Expect(separator).ToHaveAttributeAsync("aria-valuenow", widthAfterDrag!);
-        await Expect(Page.Button("Expand sidebar")).ToBeVisibleAsync();
-        await Page.Button("Rig tools").ClickAsync();
-        await Expect(Page.Modal("Rig tools", exact: true)).ToBeVisibleAsync();
+        var menu = await Page.OpenMenuAsync();
+        await Expect(menu).ToBeVisibleAsync();
+        await menu.Entry("Inbox").FocusAsync();
         await Page.Keyboard.PressAsync("j");
         await Expect(Page).ToHaveURLAsync(Origin + "/triage/inbox/owner/repo/1");
         await Page.Keyboard.PressAsync("Escape");
-        await Expect(Page.Modal("Rig tools", exact: true)).Not.ToBeVisibleAsync();
-        await Expect(Page.Button("Rig tools")).ToBeFocusedAsync();
+        await Expect(menu).Not.ToBeVisibleAsync();
+        await Expect(Page.Button("Rig menu", exact: false)).ToBeFocusedAsync();
         foreach (var theme in Dsl.Themes)
         {
             await Page.UseThemeAsync(theme);
@@ -67,40 +62,56 @@ public sealed class InboxLayoutTests(BrowserFixture fixture) : InboxTest(fixture
     }
 
     [Fact]
-    public async Task Collapsed_sidebar_labels_support_hover_focus_and_responsive_rail()
+    public async Task Navigation_is_hidden_until_the_one_menu_opens()
     {
-        await Page.GotoAsync(Origin + "/triage/inbox/owner/repo/1");
-        var inbox = Page.GetByRole(AriaRole.Navigation, new() { Name = "Rig navigation" }).Link("Inbox");
-        var tooltip = Page.Locator("[data-slot=\"tooltip\"]").Filter(new() { HasTextRegex = Patterns.InboxOnly() });
-        await Page.Button("Expand sidebar").ClickAsync();
-        await Page.Button("Collapse sidebar").ClickAsync();
-        await inbox.HoverAsync();
-        await Expect(tooltip).ToBeVisibleAsync();
-        await Expect(tooltip).ToHaveTextAsync("Inbox");
-        var bounds = await tooltip.BoxAsync();
-        var sidebar = await Page.Locator(".app-sidebar").BoxAsync();
-        Assert.True(bounds.X >= sidebar.Width);
-        await Page.Mouse.MoveAsync(1200, 20);
-        await Expect(tooltip).Not.ToBeVisibleAsync();
-        await inbox.FocusAsync();
-        await Page.Keyboard.PressAsync("Shift+Tab");
-        await Page.Keyboard.PressAsync("Tab");
-        await Expect(tooltip).ToBeVisibleAsync();
-        await Page.Keyboard.PressAsync("Escape");
-        await Expect(tooltip).Not.ToBeVisibleAsync();
-        await Expect(inbox).ToBeFocusedAsync();
-        await Page.Button("Expand sidebar").ClickAsync();
-        await inbox.HoverAsync();
-        await Expect(tooltip).ToHaveCountAsync(0);
-        await Page.ViewportAsync(820, 900);
-        await Expect(Page.Locator(".app-sidebar")).ToHaveAttributeAsync("data-compact", "true");
-        await inbox.FocusAsync();
-        await Page.Keyboard.PressAsync("Shift+Tab");
-        await Page.Keyboard.PressAsync("Tab");
-        await Expect(tooltip).ToBeVisibleAsync();
-        await Expect(tooltip).ToHaveTextAsync("Inbox");
-        await inbox.ClickAsync();
-        await Expect(Page).ToHaveURLAsync(Origin + "/triage/inbox");
+        await Page.GotoAsync(Origin + "/triage/inbox");
+        await Page.EvaluateAsync("window.rigShellDocument = 42");
+        var pages = Page.GetByRole(AriaRole.Navigation, new() { Name = "Rig menu", Exact = true });
+        var trigger = Page.Button("Rig menu", exact: false);
+        var field = Page.Textbox("Search Rig menu");
+        await Expect(trigger).ToHaveAccessibleNameAsync("Rig menu, Inbox");
+        await Expect(Page.GetByRole(AriaRole.Navigation)).ToHaveCountAsync(0);
+
+        // The shortcut opens it on the field and closes it again.
+        await Page.Keyboard.PressAsync("Control+k");
+        await Expect(field).ToBeFocusedAsync();
+        await Expect(pages.Locator("[aria-current]")).ToHaveAccessibleNameAsync(new Regex("^Inbox [0-9]+$"));
+        await Page.Keyboard.PressAsync("Control+k");
+        await Expect(pages).Not.ToBeVisibleAsync();
+
+        // Typing marks the best match, which Enter opens. Everything else stays in its place, dimmed.
+        await Page.Keyboard.PressAsync("Control+k");
+        await Page.Keyboard.TypeAsync("job");
+        await Page.Keyboard.PressAsync("Enter");
+        await Expect(Page).ToHaveURLAsync(Origin + "/ops/jobs");
+        await Expect(trigger).ToHaveAccessibleNameAsync("Rig menu, Jobs");
+        await Expect(pages).Not.ToBeVisibleAsync();
+
+        // Repositories only answer a search, and the arrows walk the links.
+        await trigger.ClickAsync();
+        await Expect(pages.Link("owner/repo")).ToHaveCountAsync(0);
+        await Page.Keyboard.TypeAsync("owner/");
+        await Page.Keyboard.PressAsync("ArrowDown");
+        await Page.Keyboard.PressAsync("ArrowDown");
+        await Expect(pages.Link("owner/repo")).ToBeFocusedAsync();
+        await Page.Keyboard.PressAsync("ArrowUp");
+        await Page.Keyboard.PressAsync("ArrowUp");
+        await Expect(field).ToBeFocusedAsync();
+        await pages.Link("owner/repo").ClickAsync();
+        await Expect(Page).ToHaveURLAsync(Origin + "/repos/owner/repo/triage/inbox");
+        await trigger.ClickAsync();
+        await Page.Keyboard.TypeAsync("nowhere");
+        await Expect(Page.Text("Nothing matches “nowhere”.")).ToBeVisibleAsync();
+
+        // Back moves the page under the open menu, so the menu closes. No step loaded a new document.
+        await Page.GoBackAsync();
+        await Expect(pages).Not.ToBeVisibleAsync();
+        await Expect(Page).ToHaveURLAsync(Origin + "/ops/jobs");
+        Assert.Equal(42, await Page.EvaluateAsync<int>("window.rigShellDocument"));
+        await Page.ViewportAsync(390, 844);
+        await trigger.ClickAsync();
+        await Expect(pages.Entry("Inbox")).ToBeVisibleAsync();
+        Assert.True(await Page.FitsWidthAsync());
     }
 
     [Fact]
@@ -131,7 +142,7 @@ public sealed class InboxLayoutTests(BrowserFixture fixture) : InboxTest(fixture
         await Expect(Page.Heading("Why this change", exact: false)).ToBeVisibleAsync();
         Assert.True(await Page.EvaluateAsync<bool>("window.injected === undefined"));
         await Expect(Page.Heading("PR feed 0")).ToBeVisibleAsync();
-        foreach (var (width, target) in new[] { (1280, 908), (1440, 1048), (1920, 1488) })
+        foreach (var (width, target) in new[] { (1280, 972), (1440, 1112), (1920, 1552) })
         {
             await Page.ViewportAsync(width, 1000);
             var pane = await Page.Locator(".detail-pane").BoxAsync();

@@ -24,8 +24,7 @@ public sealed partial class InboxAttentionTests(BrowserFixture fixture) : InboxT
         await Page.GotoAsync(Origin + "/triage/inbox/owner/repo/1?repo=owner%2Frepo");
         await Expect(Page.Heading("Fix the first issue")).ToBeVisibleAsync();
         await Page.EvaluateAsync("window.rigDocumentSentinel = 42");
-        await Page.Button("Rig tools").ClickAsync();
-        await Page.Modal("Rig tools").Link("UI references").ClickAsync();
+        await Page.GoToAsync("UI references");
         await Expect(Page).ToHaveURLAsync(Origin + "/triage/references");
         await Expect(Page.Heading("Triage interface catalogue", exact: false)).ToBeVisibleAsync();
         Assert.Equal(42, await Page.EvaluateAsync<int>("window.rigDocumentSentinel"));
@@ -40,8 +39,7 @@ public sealed partial class InboxAttentionTests(BrowserFixture fixture) : InboxT
         await Expect(Page.Textbox("Search queue")).ToHaveValueAsync("first");
         await Expect(Page.Heading("Fix the first issue")).ToBeVisibleAsync();
         await Page.EvaluateAsync("window.rigDocumentSentinel = 43");
-        await Page.Button("Rig tools").ClickAsync();
-        await Page.Modal("Rig tools", exact: true).Link("Estate").ClickAsync();
+        await Page.GoToAsync("Repositories");
         await Expect(Page.Heading("Estate Managed Repositories", exact: false)).ToBeVisibleAsync();
         Assert.Equal(43, await Page.EvaluateAsync<int>("window.rigDocumentSentinel"));
         await Page.GoBackAsync();
@@ -60,20 +58,20 @@ public sealed partial class InboxAttentionTests(BrowserFixture fixture) : InboxT
         await Page.Button("Archive").ClickAsync();
         await Expect(Page.Button("Move to inbox")).ToBeVisibleAsync();
         Assert.True(Site.Queue.Read().First(entry => entry.Item.Number == 1).Archived);
-        await Page.Link("Done").ClickAsync();
+        await Page.GoToAsync("Done");
         await Expect(Page.Locator(".queue-row")).ToHaveCountAsync(1);
         await Page.Locator(".queue-row").ClickAsync();
         await Page.Button("Move to inbox").ClickAsync();
         await Expect(Page.Button("Archive")).ToBeVisibleAsync();
         await Page.Button("Snooze").First.ClickAsync();
         await Expect(Page.Button("Resume").First).ToBeVisibleAsync();
-        await Page.Link("Snoozed").ClickAsync();
+        await Page.GoToAsync("Snoozed");
         await Expect(Page.Locator(".queue-row")).ToHaveCountAsync(1);
         await Page.Locator(".queue-row").ClickAsync();
         await Page.Button("Resume").First.ClickAsync();
         await Page.GetByRole(AriaRole.Button, new() { NameRegex = Reviewed() }).ClickAsync();
         await Expect(Page.Heading("Waiting for the next change")).ToBeVisibleAsync();
-        await Page.Link("Waiting").ClickAsync();
+        await Page.GoToAsync("Waiting");
         await Expect(Page.Locator(".queue-row")).ToHaveCountAsync(1);
         Save(Item(1) with { Head = new string('c', 40) });
         await Page.GotoAsync(Origin + "/triage/inbox/owner/repo/1");
@@ -101,8 +99,7 @@ public sealed partial class InboxAttentionTests(BrowserFixture fixture) : InboxT
         await Expect(Page.Heading("Fix the first issue")).ToBeVisibleAsync();
         Assert.True(await Page.FitsWidthAsync());
         Assert.True(await Page.Locator(".detail-pane").EvaluateAsync<bool>("element => element.scrollWidth <= element.clientWidth"));
-        await Page.Button("Rig tools").ClickAsync();
-        await Page.Modal("Rig tools").Link("UI references").ClickAsync();
+        await Page.GoToAsync("UI references");
         await Expect(Page.Heading("Triage interface catalogue", exact: false)).ToBeVisibleAsync();
         Assert.True(await Page.FitsWidthAsync());
     }
@@ -114,7 +111,7 @@ public sealed partial class InboxAttentionTests(BrowserFixture fixture) : InboxT
         var signals = Page.GetByLabel("Action signals");
         await Expect(signals.Text("Signals not fetched")).ToBeVisibleAsync();
         await Expect(signals.Locator("[data-tone=\"success\"]")).ToHaveCountAsync(0);
-        await Page.Link("Issues").ClickAsync();
+        await Page.GoToAsync("Issues");
         await Page.Locator(".queue-row").ClickAsync();
         await Expect(signals.Text("Signals not fetched")).ToBeVisibleAsync();
         await Expect(signals.Text("Assign owner")).ToHaveCountAsync(0);

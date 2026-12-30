@@ -2,6 +2,7 @@ import {
   Badge,
   Button,
   ResourceState,
+  ShellPage,
   Spinner,
   type ResourceStateValue,
 } from '@rtkelly-labs/design-system';
@@ -90,14 +91,9 @@ export function Toolbar({
 
 export function OpsPage({ title, lede, children }: { title: string; lede: string; children: ReactNode }) {
   return (
-    <section className="ops-page flex flex-col gap-4 p-6" aria-labelledby="ops-title">
-      <header>
-        <h1 id="ops-title" className="text-2xl font-semibold">
-          {title}
-        </h1>
-        <p className="text-content-muted">{lede}</p>
-      </header>
+    <ShellPage title={title} className="ops-page">
+      <p className="text-content-muted">{lede}</p>
       {children}
-    </section>
+    </ShellPage>
   );
 }
