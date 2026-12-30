@@ -72,6 +72,8 @@
     {"Id": "cs:agent","Capability": "agent","Owner": "cs:agent","Platforms": ["linux","macos","windows"],"AliasTo": null},
     {"Id": "cs:bots","Capability": "bots","Owner": "cs:bots","Platforms": ["linux","macos","windows"],"AliasTo": null},
     {"Id": "cs:bots diagram","Capability": "bots diagram","Owner": "cs:bots diagram","Platforms": ["linux","macos","windows"],"AliasTo": null},
+    {"Id": "cs:bots doctor","Capability": "bots doctor","Owner": "cs:bots doctor","Platforms": ["linux","macos","windows"],"AliasTo": null},
+    {"Id": "cs:bots run","Capability": "bots run","Owner": "cs:bots run","Platforms": ["linux","macos","windows"],"AliasTo": null},
     {"Id": "cs:browser","Capability": "browser","Owner": "cs:browser","Platforms": ["linux","macos","windows"],"AliasTo": null},
     {"Id": "cs:browser profiles","Capability": "browser profiles","Owner": "cs:browser profiles","Platforms": ["linux","macos","windows"],"AliasTo": null},
     {"Id": "cs:browser setup","Capability": "browser setup","Owner": "cs:browser setup","Platforms": ["linux","macos","windows"],"AliasTo": null},

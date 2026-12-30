@@ -216,6 +216,33 @@ public static class RigDatabase
         new(11, "011_exploration_machine_url", """
             ALTER TABLE exploration_sources ADD COLUMN machine_url TEXT;
             """),
+        new(12, "012_factory_events", """
+            CREATE TABLE IF NOT EXISTS factory_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                stream TEXT NOT NULL,
+                seq INTEGER NOT NULL,
+                kind TEXT NOT NULL,
+                actor TEXT NOT NULL,
+                payload TEXT NOT NULL,
+                idempotency_key TEXT NOT NULL,
+                at TEXT NOT NULL,
+                UNIQUE(stream, seq),
+                UNIQUE(idempotency_key)
+            );
+            CREATE INDEX IF NOT EXISTS idx_factory_events_stream ON factory_events(stream, seq);
+            CREATE TABLE IF NOT EXISTS factory_leases (
+                lease_id TEXT PRIMARY KEY,
+                bot_id TEXT NOT NULL,
+                repository TEXT NOT NULL,
+                target TEXT NOT NULL,
+                work_item_id TEXT NOT NULL,
+                acquired_at TEXT NOT NULL,
+                heartbeat_at TEXT NOT NULL,
+                expires_at TEXT NOT NULL,
+                released_at TEXT
+            );
+            CREATE INDEX IF NOT EXISTS idx_factory_leases_active ON factory_leases(bot_id, repository, expires_at) WHERE released_at IS NULL;
+            """),
     ];
 
     /// <summary>The highest migration this code knows; the schema version a fully migrated database holds.</summary>

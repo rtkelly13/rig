@@ -22,7 +22,7 @@ public sealed class RigDatabaseTests : IDisposable
 
         var state = RigDatabase.Inspect(Db);
         Assert.Equal(RigDatabase.CurrentVersion, state.Version);
-        Assert.Equal(["001_initial_schema", "002_triage", "003_feature_flags", "004_drop_optical_presets", "005_memory_samples", "006_machine_role", "007_machine_tools", "008_tab_triage", "009_exploration", "010_exploration_sync", "011_exploration_machine_url"], state.Applied.Select(m => m.Name));
+        Assert.Equal(["001_initial_schema", "002_triage", "003_feature_flags", "004_drop_optical_presets", "005_memory_samples", "006_machine_role", "007_machine_tools", "008_tab_triage", "009_exploration", "010_exploration_sync", "011_exploration_machine_url", "012_factory_events"], state.Applied.Select(m => m.Name));
         Assert.All(state.Applied, m => Assert.EndsWith("2026-11-16T10:00:00.000000+00:00", m.AppliedAt, StringComparison.Ordinal));
 
         Assert.Equal(0, RigDatabase.Migrate(Db, new ManualClock(new DateTimeOffset(2026, 11, 17, 10, 0, 0, TimeSpan.Zero))));
@@ -145,6 +145,8 @@ public sealed class RigDatabaseTests : IDisposable
         Assert.Contains("exploration_sources", tables);
         Assert.Contains("explored_urls", tables);
         Assert.Contains("exploration_sync_state", tables);
+        Assert.Contains("factory_events", tables);
+        Assert.Contains("factory_leases", tables);
         Assert.DoesNotContain("optical_presets", tables);
     }
 
@@ -208,7 +210,7 @@ public sealed class RigDatabaseTests : IDisposable
             cmd.ExecuteNonQuery();
         }
 
-        Assert.Equal(2, RigDatabase.Migrate(Db, new ManualClock(new DateTimeOffset(2026, 6, 15, 0, 0, 0, TimeSpan.Zero))));
+        Assert.Equal(3, RigDatabase.Migrate(Db, new ManualClock(new DateTimeOffset(2026, 6, 15, 0, 0, 0, TimeSpan.Zero))));
 
         using var migrated = RigDatabase.Open(Db);
         using var verify = migrated.CreateCommand();
@@ -277,8 +279,8 @@ public sealed class RigDatabaseTests : IDisposable
             cmd.ExecuteNonQuery();
         }
 
-        Assert.Equal(1, RigDatabase.Migrate(Db, new ManualClock(new DateTimeOffset(2026, 6, 15, 0, 0, 0, TimeSpan.Zero))));
-        Assert.Equal(11, RigDatabase.Inspect(Db).Version);
+        Assert.Equal(2, RigDatabase.Migrate(Db, new ManualClock(new DateTimeOffset(2026, 6, 15, 0, 0, 0, TimeSpan.Zero))));
+        Assert.Equal(RigDatabase.CurrentVersion, RigDatabase.Inspect(Db).Version);
 
         using var migrated = RigDatabase.Open(Db);
         using var verify = migrated.CreateCommand();
