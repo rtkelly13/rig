@@ -107,6 +107,36 @@ public sealed class OrcaAutomationsTests : IDisposable
         Assert.Empty(any.Os);
         Assert.True(any.Matches(MachineRole.Personal, "windows"));
         Assert.False(any.Matches(MachineRole.Factory, "windows"));
+        Assert.False((any with { Role = "unknown" }).MatchesRole(MachineRole.Personal));
+
+        const string NullOptionals = """
+            ---
+            name: "Null Optionals"
+            enabled: null
+            role: personal
+            os: "   "
+            provider: claude
+            schedule: "0 8 * * *"
+            timezone: null
+            repo: personal/rig
+            workspace_mode: existing
+            setup: null
+            precheck: "   "
+            precheck_timeout: null
+            missed_run_grace_minutes: null
+            reuse_session: null
+            ---
+            Minimal body.
+            """;
+        var withNulls = OrcaAutomationsLoader.Parse(NullOptionals, "nulls.md");
+        Assert.True(withNulls.Enabled);
+        Assert.Empty(withNulls.Os);
+        Assert.Equal(OrcaAutomationsLoader.DefaultTimezone, withNulls.Timezone);
+        Assert.Null(withNulls.Setup);
+        Assert.Null(withNulls.Precheck);
+        Assert.Null(withNulls.PrecheckTimeout);
+        Assert.Null(withNulls.MissedRunGraceMinutes);
+        Assert.False(withNulls.ReuseSession);
     }
 
     [Theory]
@@ -233,7 +263,13 @@ public sealed class OrcaAutomationsTests : IDisposable
                     "id": "id-2",
                     "name": "Bot Only",
                     "enabled": false,
+                    "workspaceMode": "new-per-run",
                     "precheck": null
+                  },
+                  {
+                    "id": "id-3",
+                    "name": "Custom Mode",
+                    "workspaceMode": "custom_mode"
                   }
                 ]
               }
@@ -242,14 +278,15 @@ public sealed class OrcaAutomationsTests : IDisposable
 
         var parsed = OrcaAutomationsParser.ParseListJson(Json);
         Assert.NotNull(parsed);
-        Assert.Equal(2, parsed.Count);
+        Assert.Equal(3, parsed.Count);
         Assert.Equal("new-per-run", parsed[0].WorkspaceMode);
         Assert.Equal("skip", parsed[0].Setup);
         Assert.Equal("test -f ok", parsed[0].Precheck);
         Assert.Equal(60, parsed[0].PrecheckTimeout);
         Assert.Equal("Line 1\nLine 2", parsed[0].Prompt);
         Assert.Null(parsed[1].Precheck);
-        Assert.Equal(string.Empty, parsed[1].WorkspaceMode);
+        Assert.Equal("new-per-run", parsed[1].WorkspaceMode);
+        Assert.Equal("custom_mode", parsed[2].WorkspaceMode);
     }
 
     [Fact]
@@ -373,6 +410,10 @@ public sealed class OrcaAutomationsTests : IDisposable
             """;
 
         var cli = new FakeOrcaCli(args => args[1] == "list" ? LiveJson : """{"ok": true}""");
+        var planned = await OrcaAutomationsSync.SyncAsync([spec], "/code", MachineRole.Personal, "macos", apply: false, cli, Token);
+        Assert.All(planned, a => Assert.Equal(("update", false, "planned"), (a.Action, a.Applied, a.Detail)));
+        Assert.Single(cli.Calls);
+
         var actions = await OrcaAutomationsSync.SyncAsync([spec], "/code", MachineRole.Personal, "macos", apply: true, cli, Token);
 
         var fields = actions.Select(a => a.Field).ToHashSet(StringComparer.Ordinal);
@@ -387,8 +428,8 @@ public sealed class OrcaAutomationsTests : IDisposable
         Assert.Contains("chars (", promptAction.NewValue, StringComparison.Ordinal);
         Assert.NotEqual(promptAction.OldValue, promptAction.NewValue);
 
-        Assert.Equal(2, cli.Calls.Count);
-        var editCall = cli.Calls[1];
+        Assert.Equal(3, cli.Calls.Count);
+        var editCall = cli.Calls[2];
         Assert.Equal("automations", editCall[0]);
         Assert.Equal("edit", editCall[1]);
         Assert.Equal("--id", editCall[2]);
@@ -436,11 +477,15 @@ public sealed class OrcaAutomationsTests : IDisposable
             """;
 
         var cli = new FakeOrcaCli(args => args[1] == "list" ? LiveJson : """{"ok": true}""");
+        var planned = await OrcaAutomationsSync.SyncAsync([spec], "/code", MachineRole.Personal, "macos", apply: false, cli, Token);
+        Assert.All(planned, a => Assert.Equal(("update", false, "planned"), (a.Action, a.Applied, a.Detail)));
+        Assert.Single(cli.Calls);
+
         var actions = await OrcaAutomationsSync.SyncAsync([spec], "/code", MachineRole.Personal, "macos", apply: true, cli, Token);
 
         var action = Assert.Single(actions);
         Assert.Equal(("setup", "skip", "run", true), (action.Field, action.OldValue, action.NewValue, action.Applied));
-        Assert.Equal(["automations", "edit", "--id", "auto-setup", "--setup", "run", "--json"], cli.Calls[1]);
+        Assert.Equal(["automations", "edit", "--id", "auto-setup", "--setup", "run", "--json"], cli.Calls[2]);
     }
 
     [Fact]
@@ -474,11 +519,15 @@ public sealed class OrcaAutomationsTests : IDisposable
             """;
 
         var cli = new FakeOrcaCli(args => args[1] == "list" ? LiveJson : """{"ok": true}""");
+        var planned = await OrcaAutomationsSync.SyncAsync([spec], "/code", MachineRole.Personal, "macos", apply: false, cli, Token);
+        Assert.All(planned, a => Assert.Equal(("update", false, "planned"), (a.Action, a.Applied, a.Detail)));
+        Assert.Single(cli.Calls);
+
         var actions = await OrcaAutomationsSync.SyncAsync([spec], "/code", MachineRole.Personal, "macos", apply: true, cli, Token);
 
         var action = Assert.Single(actions);
         Assert.Equal(("precheck_timeout", "15", "30", true), (action.Field, action.OldValue, action.NewValue, action.Applied));
-        Assert.Equal(["automations", "edit", "--id", "auto-9", "--precheck-timeout", "30", "--json"], cli.Calls[1]);
+        Assert.Equal(["automations", "edit", "--id", "auto-9", "--precheck-timeout", "30", "--json"], cli.Calls[2]);
     }
 
     [Fact]
@@ -543,6 +592,30 @@ public sealed class OrcaAutomationsTests : IDisposable
             Token,
             targetName: "Known Job");
         Assert.Equal("error", Assert.Single(failingEdit).Action);
+
+        var invalidJsonEdit = await OrcaAutomationsSync.SyncAsync(
+            [spec with { Enabled = false }], @"C:\code", MachineRole.Personal, "windows", apply: true,
+            new FakeOrcaCli(args => args[1] == "list" ? LiveJson : "not-json"),
+            Token,
+            targetName: "Known Job");
+        Assert.Equal("error", Assert.Single(invalidJsonEdit).Action);
+
+        var emptyOkEdit = await OrcaAutomationsSync.SyncAsync(
+            [spec with { Enabled = false, Precheck = "test 1", PrecheckTimeout = 10, MissedRunGraceMinutes = 60 }],
+            "relative-code-root",
+            MachineRole.Personal,
+            "linux",
+            apply: true,
+            new FakeOrcaCli(args => args[1] == "list" ? LiveJson : "   "),
+            Token,
+            targetName: "Known Job");
+        Assert.All(emptyOkEdit, a => Assert.True(a.Applied));
+        Assert.Contains(emptyOkEdit, a => a.Field == "path");
+        Assert.Contains(emptyOkEdit, a => a.Field == "precheck" && a.OldValue.Length == 0);
+        Assert.Contains(emptyOkEdit, a => a.Field == "precheck_timeout" && a.OldValue.Length == 0);
+        Assert.Contains(emptyOkEdit, a => a.Field == "missed_run_grace_minutes" && a.OldValue.Length == 0);
+
+        Assert.Equal("/personal/rig", OrcaAutomationsSync.ResolveRepoPath("/", "personal/rig"));
     }
 
     [Fact]

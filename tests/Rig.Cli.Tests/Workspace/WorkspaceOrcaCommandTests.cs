@@ -274,6 +274,35 @@ public sealed class WorkspaceOrcaCommandTests : IDisposable
 
         var (noneCode, noneOut, _) = await RunOnAsync(OrcaOs.MacOs, "workspace", "orca", "automations", "--dir", dir, "--name", "No Such Job");
         Assert.Equal((0, "All Orca automations are in sync.\n"), (noneCode, noneOut));
+
+        var (tableApplyCode, tableApplyOut, _) = await RunOnAsync(
+            OrcaOs.MacOs,
+            "workspace", "orca", "automations",
+            "--dir", dir,
+            "--role", "personal",
+            "--os", "macos",
+            "--root", "relative-personal",
+            "--apply");
+        Assert.Equal(0, tableApplyCode);
+        Assert.Contains("APPLIED", tableApplyOut, StringComparison.Ordinal);
+
+        var (rootSlashCode, _, _) = await RunOnAsync(
+            OrcaOs.MacOs,
+            "workspace", "orca", "automations",
+            "--dir", dir,
+            "--root", "/",
+            "--json");
+        Assert.Equal(0, rootSlashCode);
+
+        _ = WriteSampleAutomations(Path.Join(_root.Path, "rig", "config", "automations"));
+        var (defaultDirCode, defaultDirOut, _) = await RunOnAsync(OrcaOs.MacOs, "workspace", "orca", "automations", "--json");
+        Assert.Equal(0, defaultDirCode);
+        Assert.Contains("Mac Job", defaultDirOut, StringComparison.Ordinal);
+
+        _ = _proc.Answer(new Ran(1, string.Empty, "boom"), "orca", "automations", "list");
+        var (listFailCode, listFailOut, _) = await RunOnAsync(OrcaOs.MacOs, "workspace", "orca", "automations");
+        Assert.Equal(1, listFailCode);
+        Assert.Contains("could not be listed", listFailOut, StringComparison.Ordinal);
     }
 
     [Fact]
