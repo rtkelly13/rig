@@ -26,6 +26,8 @@ namespace Rig.Core.Bots.Machines;
 /// <param name="AgeClockAnchor">Timestamp of the age-clock anchor, reset only by a <see cref="HumanEvent"/>.</param>
 /// <param name="Finding">Latest finding record folded onto this item.</param>
 /// <param name="WeeklyRefinementCapExceeded">Whether this bot already used its weekly refinement slot.</param>
+/// <param name="OpenedDraftBranch">Branch name requested via <see cref="OpenDraftPrEffect"/> by this work item, if any.</param>
+/// <param name="OwnedDraftPullRequest">Bot-owned draft pull request created by this work item and recorded from <see cref="EmittedEvent"/>.</param>
 public sealed record WorkMachineState(
     string WorkItemId,
     WorkState Phase,
@@ -51,7 +53,9 @@ public sealed record WorkMachineState(
     int VerifyAttempts,
     DateTimeOffset? AgeClockAnchor,
     FindingRecord? Finding,
-    bool WeeklyRefinementCapExceeded = false)
+    bool WeeklyRefinementCapExceeded = false,
+    string? OpenedDraftBranch = null,
+    PullRequestTarget? OwnedDraftPullRequest = null)
 {
     /// <summary>The canonical ledger stream name <c>work/&lt;id&gt;</c>.</summary>
     public string StreamId => $"work/{WorkItemId}";
@@ -146,7 +150,7 @@ public static class WorkMachine
             WorkState.Changing => StepChanging(updated, ledgerEvent.Payload, effects),
             WorkState.Checking => StepChecking(updated, ledgerEvent.Payload, effects),
             WorkState.Asking => StepAsking(updated, ledgerEvent.Payload, effects),
-            _ => StepWaiting(updated, ledgerEvent.Payload),
+            _ => StepWaiting(updated, ledgerEvent.Payload, effects),
         };
 
         return new StepResult(next, effects.ToValueList());
@@ -231,7 +235,14 @@ public static class WorkMachine
 
     private static WorkMachineState HandleLabelledReady(WorkMachineState state, LabelledReadyEvent labelled, EffectCollector effects)
     {
-        var target = state.Target with { IssueRef = labelled.IssueRef };
+        var repository = state.Target.Repository;
+        var hashIndex = labelled.IssueRef.IndexOf('#', StringComparison.Ordinal);
+        if (!state.Triggered && hashIndex > 0 && labelled.IssueRef[..hashIndex].Contains('/', StringComparison.Ordinal))
+        {
+            repository = labelled.IssueRef[..hashIndex];
+        }
+
+        var target = state.Target with { Repository = repository, IssueRef = labelled.IssueRef };
         if (labelled.FrozenCommands.Count == 0)
         {
             return state with
@@ -324,9 +335,24 @@ public static class WorkMachine
                 RenewIfLeased(state, WorkState.Held, effects);
                 return state;
 
-            case CalibrationScoredEvent when state.WorkKind == WorkKind.Calibration:
+            case CalibrationScoredEvent calibration when state.WorkKind == WorkKind.Calibration:
                 var afterCalLabel = ClearStopUpdatingLabelIfActive(state, WorkState.Held, effects);
-                return afterCalLabel with { Phase = WorkState.Judged };
+                ReleaseIfLeased(afterCalLabel, WorkState.Held, effects);
+                var findingId = FindingIdFor(afterCalLabel);
+                var action = calibration.Score < calibration.Baseline
+                    ? "calibration-below-baseline"
+                    : "calibration-passed";
+                return afterCalLabel with
+                {
+                    Phase = WorkState.Closed,
+                    LeaseId = null,
+                    Finding = new FindingRecord(
+                        findingId,
+                        "calibration",
+                        FormattableString.Invariant($"{calibration.Score:G}/{calibration.Baseline:G}"),
+                        action,
+                        Open: false),
+                };
 
             case BarrierClosedEvent:
                 var afterLabel = ClearStopUpdatingLabelIfActive(state, WorkState.Held, effects);
@@ -599,16 +625,15 @@ public static class WorkMachine
             case EvidenceCheckedEvent checkedEvent:
                 return HandleEvidenceChecked(state, checkedEvent, effects);
 
-            case AgedOutEvent aged:
-                var afterClose = state;
-                if (state.LeasedPullRequest is { } pr)
-                {
-                    effects.TryAdd(WorkState.Checking, new CloseDraftPrEffect(pr, $"aged out: {aged.FindingId}"));
-                }
-
-                afterClose = ClearStopUpdatingLabelIfActive(afterClose, WorkState.Checking, effects);
+            case AgedOutEvent:
+                var afterClose = ClearStopUpdatingLabelIfActive(state, WorkState.Checking, effects);
                 ReleaseIfLeased(afterClose, WorkState.Checking, effects);
-                return afterClose with { Phase = WorkState.Closed, LeaseId = null };
+                return afterClose with
+                {
+                    Phase = WorkState.Closed,
+                    LeaseId = null,
+                    Finding = afterClose.Finding is { } existing ? existing with { Open = false } : null,
+                };
 
             case LeaseExpiredEvent:
                 var cleared = ClearStopUpdatingLabelIfActive(state, WorkState.Checking, effects);
@@ -696,7 +721,12 @@ public static class WorkMachine
         {
             var cleared = ClearStopUpdatingLabelIfActive(state, WorkState.Checking, effects);
             ReleaseIfLeased(cleared, WorkState.Checking, effects);
-            return cleared with { Phase = WorkState.Waiting, LeaseId = null };
+            return cleared with
+            {
+                Phase = WorkState.Waiting,
+                LeaseId = null,
+                OpenedDraftBranch = branchName,
+            };
         }
 
         return ExitCheckingToAsking(state, "draft-blocked", "draft guard blocked opening pull request", effects);
@@ -783,27 +813,64 @@ public static class WorkMachine
         return state with { Phase = WorkState.Queued };
     }
 
-    private static WorkMachineState StepWaiting(WorkMachineState state, WorkEvent payload) =>
+    private static WorkMachineState StepWaiting(WorkMachineState state, WorkEvent payload, EffectCollector effects) =>
         payload switch
         {
             VerdictEvent verdict => state with
             {
                 Phase = WorkState.Closed,
+                OwnedDraftPullRequest = null,
                 Finding = state.Finding is { } existing
                     ? existing with { Verdict = verdict.Outcome, Open = false }
                     : new FindingRecord(verdict.FindingId, verdict.Category, verdict.FindingId, "closed", verdict.Outcome, Open: false),
             },
-            AnswerEvent or QueuedToLandEvent or PolicyMergedEvent or AgedOutEvent => state with
+            AnswerEvent or QueuedToLandEvent or PolicyMergedEvent => state with
             {
                 Phase = WorkState.Closed,
+                OwnedDraftPullRequest = null,
                 Finding = state.Finding is { } existing ? existing with { Open = false } : null,
             },
-            EmittedEvent emitted => state with
-            {
-                Finding = new FindingRecord(emitted.FindingId, emitted.Category ?? CategoryFor(state), emitted.FindingId, "emitted"),
-            },
+            AgedOutEvent aged => HandleAgedOutInWaiting(state, aged, effects),
+            EmittedEvent emitted => HandleEmittedInWaiting(state, emitted),
             _ => state,
         };
+
+    private static WorkMachineState HandleAgedOutInWaiting(WorkMachineState state, AgedOutEvent aged, EffectCollector effects)
+    {
+        if (state.OwnedDraftPullRequest is { } draftPr && IsOwnedBotDraft(state, draftPr))
+        {
+            effects.TryAdd(WorkState.Waiting, new CloseDraftPrEffect(draftPr, $"aged out: {aged.FindingId}"));
+        }
+
+        return state with
+        {
+            Phase = WorkState.Closed,
+            OwnedDraftPullRequest = null,
+            Finding = state.Finding is { } existing ? existing with { Open = false } : null,
+        };
+    }
+
+    private static WorkMachineState HandleEmittedInWaiting(WorkMachineState state, EmittedEvent emitted)
+    {
+        var ownedDraft = state.OwnedDraftPullRequest;
+        if (emitted.PullRequest is { } pr && IsOwnedBotDraft(state, pr))
+        {
+            ownedDraft = pr;
+        }
+
+        return state with
+        {
+            OwnedDraftPullRequest = ownedDraft,
+            Finding = new FindingRecord(emitted.FindingId, emitted.Category ?? CategoryFor(state), emitted.FindingId, "emitted"),
+        };
+    }
+
+    private static bool IsOwnedBotDraft(WorkMachineState state, PullRequestTarget pr) =>
+        state.OpenedDraftBranch is { Length: > 0 } expectedBranch
+        && !pr.IsFork
+        && !pr.IsDefaultBranch
+        && pr.Repository.Equals(state.Target.Repository, StringComparison.OrdinalIgnoreCase)
+        && pr.BranchName.Equals(expectedBranch, StringComparison.Ordinal);
 
     private static bool ShouldHoldStopUpdatingLabel(WorkMachineState state, PullRequestTarget? pr) =>
         state.WorkKind == WorkKind.Shepherd

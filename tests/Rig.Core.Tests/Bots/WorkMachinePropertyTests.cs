@@ -698,6 +698,41 @@ public sealed class WorkMachinePropertyTests
             Assert.Equal(shouldResolve, sawResolve);
         });
 
+    // Regression property: CloseDraftPr only ever targets a non-fork, non-default draft opened by this item.
+    [Fact]
+    public void Property_CloseDraftPr_only_targets_bot_owned_draft_opened_by_this_item() =>
+        Properties.Check(Bots, ArbitraryEvents.ArrayOf(1, 25), (bot, events) =>
+        {
+            var state = WorkMachine.Initial("draft-close-item", bot);
+            string? openedRepo = null;
+            string? openedBranch = null;
+
+            foreach (var ledgerEvent in ToLedgerStream(state.StreamId, events))
+            {
+                var result = WorkMachine.Step(state, ledgerEvent);
+                foreach (var effect in result.Effects.Select(e => e.Effect))
+                {
+                    if (effect is OpenDraftPrEffect opened)
+                    {
+                        openedRepo = opened.Repository;
+                        openedBranch = opened.BranchName;
+                    }
+                    else if (effect is CloseDraftPrEffect closed)
+                    {
+                        Assert.NotNull(openedRepo);
+                        Assert.NotNull(openedBranch);
+                        Assert.NotEqual(WorkKind.Shepherd, state.WorkKind);
+                        Assert.False(closed.PullRequest.IsFork);
+                        Assert.False(closed.PullRequest.IsDefaultBranch);
+                        Assert.Equal(openedRepo, closed.PullRequest.Repository, StringComparer.OrdinalIgnoreCase);
+                        Assert.Equal(openedBranch, closed.PullRequest.BranchName, StringComparer.Ordinal);
+                    }
+                }
+
+                state = result.State;
+            }
+        });
+
     private static BotConfig PublicAllBot(string id) => new(
         BotId: id,
         TrustZone: TrustZone.PublicOss,
@@ -717,7 +752,7 @@ public sealed class WorkMachinePropertyTests
     }
 
     private static Arbitrary<WorkEvent> BuildEventArbitrary() =>
-        Properties.Int(0, 21)
+        Properties.Int(0, 23)
             .Zip(WorkKinds)
             .Zip(PullRequests)
             .Zip(Clusters)
@@ -749,6 +784,8 @@ public sealed class WorkMachinePropertyTests
                         18 => new LabelledReadyEvent(Owner, "rtkelly13/rig#514", ValueList.Of("dotnet test"), "hash-1"),
                         19 => new RevertAttributedEvent("rev-1", pr),
                         20 => new CalibrationScoredEvent(0.6, 0.8),
+                        21 => new EmittedEvent(cluster.FindingId, pr, cluster.Category),
+                        22 => new EmittedEvent(cluster.FindingId, new PullRequestTarget(pr.Repository, pr.Number, "bot/shepherd/draft-close-item"), cluster.Category),
                         _ => new AgedOutEvent(cluster.FindingId),
                     });
                 },

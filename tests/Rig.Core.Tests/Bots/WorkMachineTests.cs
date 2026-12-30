@@ -170,7 +170,8 @@ public sealed class WorkMachineTests
         Assert.Equal(2, failed.State.VerifyAttempts);
         Assert.Equal(2, failed.Effects.Count(e => e.Effect.Kind == EffectKind.ProduceChange));
 
-        // 1st fail retries -> 2nd passes -> Waiting -> Emitted -> AgedOut -> Closed
+        // 1st fail retries -> 2nd passes -> Waiting -> Emitted(draftPr) -> AgedOut -> CloseDraftPr + Closed
+        var draftPr = new PullRequestTarget("rtkelly13/rig", 202, "bot/task-bot/task-pass");
         var passed = Fold(WorkMachine.Initial("task-pass", bot),
             new LabelledReadyEvent(Owner, "rtkelly13/rig#2", cmds, "h-ok"),
             new PrecheckPassedEvent(new WorkWatermark("h1", "ok", "t1")),
@@ -181,13 +182,15 @@ public sealed class WorkMachineTests
             new EvidenceCheckedEvent(false, "err-1", cmds, "h-ok"),
             new ChangeProducedEvent("diff-2", "sha-2"),
             new EvidenceCheckedEvent(true, "ok", cmds, "h-ok"),
-            new EmittedEvent("rtkelly13/rig:task:2", Category: "task"),
+            new EmittedEvent("rtkelly13/rig:task:2", PullRequest: draftPr, Category: "task"),
             new AgedOutEvent("rtkelly13/rig:task:2"));
 
         Assert.Equal(WorkState.Closed, passed.State.Phase);
         var draft = Assert.Single(passed.Effects.Select(e => e.Effect).OfType<OpenDraftPrEffect>());
         Assert.Equal("diff-2", draft.DiffHash);
         Assert.Equal("bot/task-bot/task-pass", draft.BranchName);
+        var closedDraft = Assert.Single(passed.Effects.Select(e => e.Effect).OfType<CloseDraftPrEffect>());
+        Assert.Equal(draftPr, closedDraft.PullRequest);
     }
 
     [Fact]
@@ -365,19 +368,21 @@ public sealed class WorkMachineTests
             new PrecheckSkippedEvent(new WorkWatermark("h1", "ok", "t1")));
         Assert.Equal(WorkState.Skipped, requeued.State.Phase);
 
-        // Calibration -> RunCalibration -> CalibrationScored below baseline -> Narrowed
+        // Calibration -> RunCalibration -> CalibrationScored below baseline -> Closed + ReleaseLease + Narrowed
         var cal = Fold(WorkMachine.Initial("cal-1", bot),
             new TriggeredEvent(bot.BotId, new WorkTarget("rtkelly13/rig", "cal"), WorkTrigger.Calibration, WorkKind.Calibration),
             new PrecheckPassedEvent(new WorkWatermark("h1", "ok", "t1")),
             new LeaseGrantedEvent("l1", new CapReservation(CapKind.OpenBotDraftsRepo, "s1")),
-            new CalibrationScoredEvent(Score: 0.70, Baseline: 0.85),
-            new LeaseExpiredEvent("l1"));
-        Assert.Equal(WorkState.Expired, cal.State.Phase);
+            new CalibrationScoredEvent(Score: 0.70, Baseline: 0.85));
+        Assert.Equal(WorkState.Closed, cal.State.Phase);
+        Assert.False(cal.State.HasActiveLease);
         Assert.Equal(StandDownLevel.Narrowed, cal.State.StandDown.Flag);
         Assert.Contains(cal.Effects, e => e.Effect.Kind == EffectKind.RunCalibration);
+        var calRelease = Assert.Single(cal.Effects.Select(e => e.Effect).OfType<ReleaseLeaseEffect>());
+        Assert.Equal("l1", calRelease.LeaseId);
 
-        // Checking AgedOut closes draft PR
-        var pr = new PullRequestTarget("rtkelly13/rig", 99, "bot/shepherd/99");
+        // Checking AgedOut on shepherd releases lease without closing the leased PR
+        var pr = new PullRequestTarget("rtkelly13/rig", 99, "feat/owner-pr");
         var changeCluster = new ClaimCluster("cl2", "rtkelly13/rig:ci:99", "ci", ValueList.Of(claim), ChangeRequested: true);
         var agedInChecking = Fold(WorkMachine.Initial("age-chk", bot),
             new TriggeredEvent(bot.BotId, new WorkTarget("rtkelly13/rig", "pr/99", pr), WorkTrigger.ShepherdCheckFailed, WorkKind.Shepherd),
@@ -389,7 +394,9 @@ public sealed class WorkMachineTests
             new ChangeProducedEvent("diff-99", "sha-99"),
             new AgedOutEvent("rtkelly13/rig:ci:99"));
         Assert.Equal(WorkState.Closed, agedInChecking.State.Phase);
-        Assert.Contains(agedInChecking.Effects, e => e.Effect.Kind == EffectKind.CloseDraftPr);
+        Assert.False(agedInChecking.State.HasActiveLease);
+        Assert.DoesNotContain(agedInChecking.Effects, e => e.Effect.Kind == EffectKind.CloseDraftPr);
+        Assert.Contains(agedInChecking.Effects, e => e.Effect is ReleaseLeaseEffect { LeaseId: "l99" });
 
         // Producer asks & fatal EffectFailed in Changing
         var fatalChanging = Fold(WorkMachine.Initial("fat-chg", bot),
@@ -574,6 +581,172 @@ public sealed class WorkMachineTests
             new LeaseExpiredEvent("lk"));
         Assert.Equal(WorkState.Expired, expiredChecking.State.Phase);
         Assert.False(expiredChecking.State.StopUpdatingLabelActive);
+    }
+
+    [Fact]
+    public void Shepherd_aged_out_in_Checking_or_Waiting_never_closes_owner_or_dependency_PR()
+    {
+        var bot = PublicBot();
+        var claim = new Claim("c1", "ci", ClaimTrust.Trusted, true, "ev1", "fix ci");
+        var cluster = new ClaimCluster("cl1", "rtkelly13/rig:ci:546", "ci", ValueList.Of(claim), ChangeRequested: true);
+
+        // Owner's non-draft PR aging out in Checking releases lease without closing PR
+        var ownerPr = new PullRequestTarget("rtkelly13/rig", 546, "rtkelly13/owner-feature");
+        var ownerCheckingAged = Fold(WorkMachine.Initial("shep-own-chk", bot),
+            new TriggeredEvent(bot.BotId, new WorkTarget(ownerPr.Repository, "pr/546", ownerPr), WorkTrigger.ShepherdCheckFailed, WorkKind.Shepherd),
+            new PrecheckPassedEvent(new WorkWatermark("h1", "fail", "t1")),
+            new LeaseGrantedEvent("l-own-1", new CapReservation(CapKind.OpenBotDraftsRepo, "s1")),
+            new BarrierClosedEvent(ValueList.Of("collector-a"), ValueList.Empty<string>()),
+            new ResolvedEvent(ValueList.Of(cluster)),
+            new ChangeProducedEvent("diff-1", "sha-1"),
+            new AgedOutEvent("rtkelly13/rig:ci:546"));
+        Assert.Equal(WorkState.Closed, ownerCheckingAged.State.Phase);
+        Assert.False(ownerCheckingAged.State.HasActiveLease);
+        Assert.DoesNotContain(ownerCheckingAged.Effects, e => e.Effect.Kind == EffectKind.CloseDraftPr);
+        Assert.Contains(ownerCheckingAged.Effects, e => e.Effect is ReleaseLeaseEffect { LeaseId: "l-own-1" });
+
+        // Dependency-bot PR aging out in Checking clears stop-updating label and releases lease, never closing PR
+        var depPr = new PullRequestTarget("rtkelly13/rig", 547, "renovate/dotnet", IsDependencyBotPr: true);
+        var depCheckingAged = Fold(WorkMachine.Initial("shep-dep-chk", bot),
+            new TriggeredEvent(bot.BotId, new WorkTarget(depPr.Repository, "pr/547", depPr), WorkTrigger.ShepherdCheckFailed, WorkKind.Shepherd),
+            new PrecheckPassedEvent(new WorkWatermark("h1", "fail", "t1")),
+            new LeaseGrantedEvent("l-dep-1", new CapReservation(CapKind.OpenBotDraftsRepo, "s2")),
+            new BarrierClosedEvent(ValueList.Of("collector-a"), ValueList.Empty<string>()),
+            new ResolvedEvent(ValueList.Of(cluster)),
+            new ChangeProducedEvent("diff-2", "sha-2"),
+            new AgedOutEvent("rtkelly13/rig:ci:547"));
+        Assert.Equal(WorkState.Closed, depCheckingAged.State.Phase);
+        Assert.False(depCheckingAged.State.StopUpdatingLabelActive);
+        Assert.DoesNotContain(depCheckingAged.Effects, e => e.Effect.Kind == EffectKind.CloseDraftPr);
+        Assert.Equal(2, depCheckingAged.Effects.Count(e => e.Effect is ApplyLabelEffect { Action: LabelAction.Clear }));
+
+        // Shepherd push -> Waiting -> Emitted(ownerPr) -> AgedOut never closes ownerPr
+        var shepherdWaitingAged = Fold(WorkMachine.Initial("shep-own-wait", bot),
+            new TriggeredEvent(bot.BotId, new WorkTarget(ownerPr.Repository, "pr/546", ownerPr), WorkTrigger.ShepherdCheckFailed, WorkKind.Shepherd),
+            new PrecheckPassedEvent(new WorkWatermark("h1", "fail", "t1")),
+            new LeaseGrantedEvent("l-own-2", new CapReservation(CapKind.OpenBotDraftsRepo, "s3")),
+            new BarrierClosedEvent(ValueList.Of("collector-a"), ValueList.Empty<string>()),
+            new ResolvedEvent(ValueList.Of(cluster)),
+            new ChangeProducedEvent("diff-3", "sha-3"),
+            new EvidenceCheckedEvent(true, "green", ValueList.Empty<string>(), null),
+            new EmittedEvent("rtkelly13/rig:ci:546", PullRequest: ownerPr, Category: "ci"),
+            new AgedOutEvent("rtkelly13/rig:ci:546"));
+        Assert.Equal(WorkState.Closed, shepherdWaitingAged.State.Phase);
+        Assert.Null(shepherdWaitingAged.State.OpenedDraftBranch);
+        Assert.Null(shepherdWaitingAged.State.OwnedDraftPullRequest);
+        Assert.DoesNotContain(shepherdWaitingAged.Effects, e => e.Effect.Kind == EffectKind.CloseDraftPr);
+    }
+
+    [Fact]
+    public void Waiting_expiry_closes_recorded_bot_draft_ignores_foreign_PRs_and_skips_close_on_human_action()
+    {
+        var bot = PublicBot("task-bot");
+        var claim = new Claim("c1", "task", ClaimTrust.Trusted, true, "ev1", "ready");
+        var cluster = new ClaimCluster("cl1", "rtkelly13/rig:task:20", "task", ValueList.Of(claim), ChangeRequested: true);
+        var cmds = ValueList.Of("dotnet test");
+
+        // Emitted records the bot's own draft PR; a second Emitted without PR preserves it; AgedOut emits CloseDraftPr even if narrowed
+        var ownedDraft = new PullRequestTarget("rtkelly13/rig", 301, "bot/task-bot/task-draft-20");
+        var agedOut = Fold(WorkMachine.Initial("task-draft-20", bot),
+            new LabelledReadyEvent(Owner, "rtkelly13/rig#20", cmds, "h-20"),
+            new PrecheckPassedEvent(new WorkWatermark("h1", "ok", "t1")),
+            new LeaseGrantedEvent("l-20", new CapReservation(CapKind.OpenTaskDraftsEstate, "s-20")),
+            new BarrierClosedEvent(ValueList.Of("collector-a"), ValueList.Empty<string>()),
+            new ResolvedEvent(ValueList.Of(cluster)),
+            new ChangeProducedEvent("diff-20", "sha-20"),
+            new EvidenceCheckedEvent(true, "ok", cmds, "h-20"),
+            new EmittedEvent("rtkelly13/rig:task:20", PullRequest: ownedDraft, Category: "task"),
+            new EmittedEvent("rtkelly13/rig:task:20", PullRequest: null, Category: "task"),
+            new RevertAttributedEvent("rev-20", ownedDraft),
+            new AgedOutEvent("rtkelly13/rig:task:20"));
+
+        Assert.Equal(WorkState.Closed, agedOut.State.Phase);
+        Assert.Equal(StandDownLevel.Narrowed, agedOut.State.StandDown.Flag);
+        Assert.Null(agedOut.State.OwnedDraftPullRequest);
+        Assert.False(agedOut.State.Finding?.Open);
+        var closeScheduled = Assert.Single(agedOut.Effects, e => e.Effect.Kind == EffectKind.CloseDraftPr);
+        Assert.Equal(WorkState.Waiting, closeScheduled.AuthorizingState);
+        var closeEffect = Assert.IsType<CloseDraftPrEffect>(closeScheduled.Effect);
+        Assert.Equal(ownedDraft, closeEffect.PullRequest);
+
+        // Emitted naming a mismatched branch, fork, or other repo is rejected and never closed
+        var foreignPr = new PullRequestTarget("rtkelly13/rig", 302, "rtkelly13/other-branch");
+        var foreignEmitted = Fold(WorkMachine.Initial("task-foreign-21", bot),
+            new LabelledReadyEvent(Owner, "rtkelly13/rig#21", cmds, "h-21"),
+            new PrecheckPassedEvent(new WorkWatermark("h1", "ok", "t1")),
+            new LeaseGrantedEvent("l-21", new CapReservation(CapKind.OpenTaskDraftsEstate, "s-21")),
+            new BarrierClosedEvent(ValueList.Of("collector-a"), ValueList.Empty<string>()),
+            new ResolvedEvent(ValueList.Of(cluster)),
+            new ChangeProducedEvent("diff-21", "sha-21"),
+            new EvidenceCheckedEvent(true, "ok", cmds, "h-21"),
+            new EmittedEvent("rtkelly13/rig:task:21", PullRequest: foreignPr, Category: "task"),
+            new AgedOutEvent("rtkelly13/rig:task:21"));
+
+        Assert.Equal(WorkState.Closed, foreignEmitted.State.Phase);
+        Assert.DoesNotContain(foreignEmitted.Effects, e => e.Effect.Kind == EffectKind.CloseDraftPr);
+
+        // Human QueuedToLand closes the item without closing the draft PR
+        var ownedDraft22 = new PullRequestTarget("rtkelly13/rig", 303, "bot/task-bot/task-land-22");
+        var queuedByHuman = Fold(WorkMachine.Initial("task-land-22", bot),
+            new LabelledReadyEvent(Owner, "rtkelly13/rig#22", cmds, "h-22"),
+            new PrecheckPassedEvent(new WorkWatermark("h1", "ok", "t1")),
+            new LeaseGrantedEvent("l-22", new CapReservation(CapKind.OpenTaskDraftsEstate, "s-22")),
+            new BarrierClosedEvent(ValueList.Of("collector-a"), ValueList.Empty<string>()),
+            new ResolvedEvent(ValueList.Of(cluster)),
+            new ChangeProducedEvent("diff-22", "sha-22"),
+            new EvidenceCheckedEvent(true, "ok", cmds, "h-22"),
+            new EmittedEvent("rtkelly13/rig:task:22", PullRequest: ownedDraft22, Category: "task"),
+            new QueuedToLandEvent(Owner, ownedDraft22));
+
+        Assert.Equal(WorkState.Closed, queuedByHuman.State.Phase);
+        Assert.Null(queuedByHuman.State.OwnedDraftPullRequest);
+        Assert.DoesNotContain(queuedByHuman.Effects, e => e.Effect.Kind == EffectKind.CloseDraftPr);
+    }
+
+    [Fact]
+    public void Calibration_completes_to_Closed_and_releases_lease_for_passing_failing_and_private_runs()
+    {
+        var publicBot = PublicBot("scout");
+        var passing = Fold(WorkMachine.Initial("cal-pass", publicBot),
+            new TriggeredEvent(publicBot.BotId, new WorkTarget("rtkelly13/rig", "cal"), WorkTrigger.Calibration, WorkKind.Calibration),
+            new PrecheckPassedEvent(new WorkWatermark("h1", "ok", "t1")),
+            new LeaseGrantedEvent("l-cal-pass", new CapReservation(CapKind.OpenBotDraftsRepo, "s1")),
+            new CalibrationScoredEvent(Score: 0.92, Baseline: 0.85));
+
+        Assert.Equal(WorkState.Closed, passing.State.Phase);
+        Assert.False(passing.State.HasActiveLease);
+        Assert.Equal(StandDownLevel.Clear, passing.State.StandDown.Flag);
+        Assert.NotNull(passing.State.Finding);
+        Assert.Equal("calibration-passed", passing.State.Finding.Action);
+        Assert.False(passing.State.Finding.Open);
+        var passRelease = Assert.Single(passing.Effects, e => e.Effect.Kind == EffectKind.ReleaseLease);
+        Assert.Equal(WorkState.Held, passRelease.AuthorizingState);
+        Assert.Equal("l-cal-pass", Assert.IsType<ReleaseLeaseEffect>(passRelease.Effect).LeaseId);
+
+        var belowBaseline = Fold(WorkMachine.Initial("cal-drop", publicBot),
+            new TriggeredEvent(publicBot.BotId, new WorkTarget("rtkelly13/rig", "cal"), WorkTrigger.Calibration, WorkKind.Calibration),
+            new PrecheckPassedEvent(new WorkWatermark("h1", "ok", "t1")),
+            new LeaseGrantedEvent("l-cal-drop", new CapReservation(CapKind.OpenBotDraftsRepo, "s2")),
+            new CalibrationScoredEvent(Score: 0.70, Baseline: 0.85));
+
+        Assert.Equal(WorkState.Closed, belowBaseline.State.Phase);
+        Assert.False(belowBaseline.State.HasActiveLease);
+        Assert.Equal(StandDownLevel.Narrowed, belowBaseline.State.StandDown.Flag);
+        Assert.NotNull(belowBaseline.State.Finding);
+        Assert.Equal("calibration-below-baseline", belowBaseline.State.Finding.Action);
+        Assert.False(belowBaseline.State.Finding.Open);
+        Assert.Single(belowBaseline.Effects, e => e.Effect is ReleaseLeaseEffect { LeaseId: "l-cal-drop" });
+
+        var privateBot = PrivateBot("vault-cal");
+        var privateCal = Fold(WorkMachine.Initial("cal-priv", privateBot),
+            new TriggeredEvent(privateBot.BotId, new WorkTarget("rtkelly13/vault", "cal"), WorkTrigger.Calibration, WorkKind.Calibration),
+            new PrecheckPassedEvent(new WorkWatermark("h1", "ok", "t1")),
+            new LeaseGrantedEvent("l-cal-priv", new CapReservation(CapKind.OpenBotDraftsRepo, "s3")),
+            new CalibrationScoredEvent(Score: 0.88, Baseline: 0.80));
+
+        Assert.Equal(WorkState.Closed, privateCal.State.Phase);
+        Assert.False(privateCal.State.HasActiveLease);
+        Assert.Single(privateCal.Effects, e => e.Effect is ReleaseLeaseEffect { LeaseId: "l-cal-priv" });
     }
 
     private static StepResult Fold(WorkMachineState initial, params WorkEvent[] events)

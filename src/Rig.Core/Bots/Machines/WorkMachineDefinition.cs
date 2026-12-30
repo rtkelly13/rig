@@ -145,6 +145,7 @@ public static class WorkMachineDefinition
         EffectKind.RunCollector,
         EffectKind.ApplyLabel,
         EffectKind.RenewLease,
+        EffectKind.ReleaseLease,
         EffectKind.RunCalibration);
 
     private static readonly ValueList<EffectKind> JudgedEffects = ValueList.Of(
@@ -171,11 +172,13 @@ public static class WorkMachineDefinition
         EffectKind.PushPrBranch,
         EffectKind.ResolveThread,
         EffectKind.ApplyLabel,
-        EffectKind.CloseDraftPr,
         EffectKind.EmitFinding,
         EffectKind.OpenPolicyPr,
         EffectKind.ReleaseLease,
         EffectKind.RenewLease);
+
+    private static readonly ValueList<EffectKind> WaitingEffects = ValueList.Of(
+        EffectKind.CloseDraftPr);
 
     private static readonly ValueList<EffectKind> NarrowedRemoved = ValueList.Of(
         EffectKind.ProduceChange,
@@ -201,8 +204,8 @@ public static class WorkMachineDefinition
         WorkState.Judged => JudgedEffects,
         WorkState.Changing => ChangingEffects,
         WorkState.Checking => CheckingEffects,
+        WorkState.Waiting => WaitingEffects,
         WorkState.Parked
-            or WorkState.Waiting
             or WorkState.Asking
             or WorkState.Skipped
             or WorkState.Dropped

@@ -72,17 +72,19 @@ What a bot may ask for is the row below, intersected with its config, minus what
 |:------|:---------------------------------------------------|
 | Queued | `ReadWatermark`, `AcquireLease` |
 | Parked | none |
-| Held | `RunCollector`, `ApplyLabel`, `RenewLease` |
+| Held | `RunCollector`, `ApplyLabel`, `RenewLease`, `ReleaseLease`, `RunCalibration` |
 | Judged | `Classify`, `RequestVotes`, `EmitFinding`, `PublishBrief`, `PostChat`, `StageVaultNote`, `ReleaseLease`, `RenewLease` |
-| Changing | `ProduceChange`, `ApplyLabel`, `EmitFinding`, `ReleaseLease`, `RenewLease` |
-| Checking | `VerifyEvidence`, `OpenDraftPr`, `PushPrBranch`, `ResolveThread`, `ApplyLabel`, `CloseDraftPr`, `EmitFinding`, `OpenPolicyPr`, `ReleaseLease`, `RenewLease` |
-| Waiting, Asking, Skipped, Dropped, Closed, Failed, Expired | none |
+| Changing | `ProduceChange`, `ApplyLabel`, `EmitFinding`, `ReleaseLease`, `RenewLease`, `RunRefinement` |
+| Checking | `VerifyEvidence`, `OpenDraftPr`, `PushPrBranch`, `ResolveThread`, `ApplyLabel`, `EmitFinding`, `OpenPolicyPr`, `ReleaseLease`, `RenewLease` |
+| Waiting | `CloseDraftPr` |
+| Asking, Skipped, Dropped, Closed, Failed, Expired | none |
 
-A write is the transition out of Judged, Changing or Checking. Waiting and Asking have already released the
-lease. `PushPrBranch` and `OpenDraftPr` are returned from Checking and must name a diff `ProduceChange` already
-returned. `ResolveThread` is returned only alongside `PushPrBranch`, only for a thread from an allowlisted
-reviewer bot on a non-fork pull request, and must cite that push's commit. A refinement item's config lists
-`OpenPolicyPr` and not `ProduceChange`.
+A write is the transition out of Judged, Changing or Checking, except `CloseDraftPr`, which runs when a
+Waiting bot-owned draft ages out. Waiting and Asking have already released the lease. `PushPrBranch` and
+`OpenDraftPr` are returned from Checking and must name a diff `ProduceChange` already returned. `ResolveThread`
+is returned only alongside `PushPrBranch`, only for a thread from an allowlisted reviewer bot on a non-fork
+pull request, and must cite that push's commit. A refinement item's config lists `OpenPolicyPr` and not
+`ProduceChange`.
 
 | Trust zone | Config may contain |
 |:-----------|:-------------------|
