@@ -371,6 +371,7 @@ public sealed class FactoryHostRunnerTests : IDisposable
                     {
                       "data": {
                         "repository": {
+                          "mergeQueue": null,
                           "pullRequest": {
                             "reviewThreads": {
                               "nodes": [
@@ -383,6 +384,11 @@ public sealed class FactoryHostRunnerTests : IDisposable
                                 }
                               ]
                             }
+                          },
+                          "pullRequests": {
+                            "nodes": [
+                              { "number": 42, "autoMergeRequest": { "enabledAt": "2026-12-30T01:00:00Z" } }
+                            ]
                           }
                         }
                       }
@@ -390,9 +396,14 @@ public sealed class FactoryHostRunnerTests : IDisposable
                     """,
                     string.Empty),
                 "gh", "api", "graphql")
+            .Answer(new Ran(0, string.Empty, string.Empty), "git", "init")
+            .Answer(new Ran(0, string.Empty, string.Empty), "git", "remote", "add")
+            .Answer(new Ran(0, string.Empty, string.Empty), "git", "fetch")
+            .Answer(new Ran(0, "abc123\n", string.Empty), "git", "rev-parse", "refs/remotes/origin/feat/fix")
+            .Answer(new Ran(0, string.Empty, string.Empty), "git", "checkout")
             .Answer(new Ran(0, string.Empty, string.Empty), "git", "apply")
             .Answer(new Ran(0, string.Empty, string.Empty), "git", "commit")
-            .Answer(new Ran(0, "deadbeef1234\n", string.Empty), "git", "rev-parse")
+            .Answer(new Ran(0, "deadbeef1234\n", string.Empty), "git", "rev-parse", "HEAD")
             .Answer(new Ran(0, string.Empty, string.Empty), "git", "push")
             .Answer(new Ran(0, string.Empty, string.Empty), "git", "rebase")
             .Answer(new Ran(0, string.Empty, string.Empty), "gh", "pr", "edit");
@@ -401,26 +412,35 @@ public sealed class FactoryHostRunnerTests : IDisposable
         var snap = await port.ReadSnapshotAsync("rtkelly-labs/Diffra", 42, ct);
         Assert.Equal("abc123", snap.HeadSha);
         Assert.True(snap.PullRequest.IsDependencyBotPr);
+        Assert.False(snap.RepositoryHasMergeQueue);
+        Assert.False(snap.IsLandingHead);
         Assert.Single(snap.FailedChecks);
         Assert.Single(snap.UnresolvedThreads);
 
-        var pushed = await port.PushPrBranchAsync(snap.PullRequest, "+fix", "fix commit", ct);
+        var pushed = await port.PushPrBranchAsync(snap.PullRequest, "abc123", "+fix", "fix commit", ct);
         Assert.Equal("deadbeef1234", pushed.CommitSha);
+        Assert.Contains(proc.Requests, r => r.Argv.Contains("--force-with-lease=refs/heads/feat/fix:abc123"));
 
         await port.ResolveThreadAsync(snap.PullRequest, "PRRT_1", "deadbeef1234", "fixed", ct);
         await port.ApplyLabelAsync(snap.PullRequest, "stop-updating", LabelAction.Set, ct);
-        var rebased = await port.RebaseLandingHeadAsync(snap.PullRequest, ct);
+        var rebased = await port.RebaseLandingHeadAsync(snap.PullRequest, "abc123", ct);
         Assert.Equal("deadbeef1234", rebased.CommitSha);
 
-        // Refuses fork PRs and default branches!
+        // Refuses fork PRs, default branches, mismatched origin remote, and moved head SHA!
         var forkPr = new PullRequestTarget("rtkelly-labs/Diffra", 99, "feat/fork", IsFork: true);
         var mainPr = new PullRequestTarget("rtkelly-labs/Diffra", 100, "main");
-        await Assert.ThrowsAsync<InvalidOperationException>(() => port.PushPrBranchAsync(forkPr, "+x", "msg", ct));
-        await Assert.ThrowsAsync<InvalidOperationException>(() => port.PushPrBranchAsync(mainPr, "+x", "msg", ct));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => port.PushPrBranchAsync(forkPr, "abc123", "+x", "msg", ct));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => port.PushPrBranchAsync(mainPr, "abc123", "+x", "msg", ct));
         await Assert.ThrowsAsync<InvalidOperationException>(() => port.ResolveThreadAsync(forkPr, "PRRT_1", "sha", "fixed", ct));
-        await Assert.ThrowsAsync<InvalidOperationException>(() => port.RebaseLandingHeadAsync(mainPr, ct));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => port.RebaseLandingHeadAsync(mainPr, "abc123", ct));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => port.PushPrBranchAsync(snap.PullRequest, "different-sha", "+x", "msg", ct));
 
-        // Cover clear label, empty summary, conflicting PR with autoMergeRequest, resolved thread skip, and graphql failure.
+        var wrongRemoteProc = new FakeProc()
+            .Answer(new Ran(0, "git@github.com:other/repo.git\n", string.Empty), "git", "remote", "get-url", "origin");
+        var wrongRemotePort = new GhShepherdGitHubPort(wrongRemoteProc, workingDirectory: _temp.Path);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => wrongRemotePort.PushPrBranchAsync(snap.PullRequest, "abc123", "+x", "msg", ct));
+
+        // Cover clear label, empty summary, landing-head ordering, merge-queue detection, and graphql failure.
         await port.ApplyLabelAsync(snap.PullRequest, "stop-updating", LabelAction.Clear, ct);
         await port.ResolveThreadAsync(snap.PullRequest, "PRRT_1", "deadbeef1234", "", ct);
 
@@ -434,17 +454,98 @@ public sealed class FactoryHostRunnerTests : IDisposable
                   "baseRefName": "main",
                   "isCrossRepository": false,
                   "mergeable": "CONFLICTING",
-                  "autoMergeRequest": { "enabledAt": "2026-12-30T00:00:00Z" },
+                  "autoMergeRequest": { "enabledAt": "2026-12-30T02:00:00Z" },
                   "author": { "login": "rtkelly13" },
                   "statusCheckRollup": [{ "name": "build", "conclusion": "TIMED_OUT", "detailsUrl": null }]
                 }
                 """,
                 string.Empty),
             "gh", "pr", "view");
+
+        // Second queued PR behind older PR #40 -> IsLandingHead must be false!
+        proc.Answer(
+            new Ran(
+                0,
+                """
+                {
+                  "data": {
+                    "repository": {
+                      "mergeQueue": null,
+                      "pullRequest": { "reviewThreads": { "nodes": [] } },
+                      "pullRequests": {
+                        "nodes": [
+                          { "number": 40, "autoMergeRequest": { "enabledAt": "2026-12-30T01:00:00Z" } },
+                          { "number": 43, "autoMergeRequest": { "enabledAt": "2026-12-30T02:00:00Z" } }
+                        ]
+                      }
+                    }
+                  }
+                }
+                """,
+                string.Empty),
+            "gh", "api", "graphql");
+        var nonHeadSnap = await port.ReadSnapshotAsync("rtkelly-labs/Diffra", 43, ct);
+        Assert.True(nonHeadSnap.IsQueuedToLand);
+        Assert.False(nonHeadSnap.IsLandingHead);
+        Assert.False(nonHeadSnap.RepositoryHasMergeQueue);
+
+        // Native merge queue enabled -> RepositoryHasMergeQueue must be true and IsLandingHead false!
+        proc.Answer(
+            new Ran(
+                0,
+                """
+                {
+                  "data": {
+                    "repository": {
+                      "mergeQueue": { "id": "MQ_1" },
+                      "pullRequest": { "reviewThreads": { "nodes": [] } },
+                      "pullRequests": {
+                        "nodes": [
+                          { "number": 43, "autoMergeRequest": { "enabledAt": "2026-12-30T02:00:00Z" } }
+                        ]
+                      }
+                    }
+                  }
+                }
+                """,
+                string.Empty),
+            "gh", "api", "graphql");
+        var mqSnap = await port.ReadSnapshotAsync("rtkelly-labs/Diffra", 43, ct);
+        Assert.True(mqSnap.RepositoryHasMergeQueue);
+        Assert.False(mqSnap.IsLandingHead);
+
+        // Oldest queued PR with no merge queue -> IsLandingHead must be true!
+        proc.Answer(
+            new Ran(
+                0,
+                """
+                {
+                  "data": {
+                    "repository": {
+                      "mergeQueue": null,
+                      "pullRequest": { "reviewThreads": { "nodes": [] } },
+                      "pullRequests": {
+                        "nodes": [
+                          { "number": 43, "autoMergeRequest": { "enabledAt": "2026-12-30T01:00:00Z" } },
+                          { "number": 44, "autoMergeRequest": { "enabledAt": "2026-12-30T02:00:00Z" } }
+                        ]
+                      }
+                    }
+                  }
+                }
+                """,
+                string.Empty),
+            "gh", "api", "graphql");
+        var headSnap = await port.ReadSnapshotAsync("rtkelly-labs/Diffra", 43, ct);
+        Assert.True(headSnap.IsLandingHead);
+        Assert.False(headSnap.RepositoryHasMergeQueue);
+
+        // GraphQL failure fails safe: IsLandingHead must be false.
         proc.Answer(new Ran(1, string.Empty, "graphql error"), "gh", "api", "graphql");
         var conflictSnap = await port.ReadSnapshotAsync("rtkelly-labs/Diffra", 43, ct);
         Assert.True(conflictSnap.HasConflict);
         Assert.True(conflictSnap.IsQueuedToLand);
+        Assert.False(conflictSnap.IsLandingHead);
         Assert.Single(conflictSnap.FailedChecks);
         Assert.Empty(conflictSnap.UnresolvedThreads);
     }
@@ -559,5 +660,101 @@ public sealed class FactoryHostRunnerTests : IDisposable
         Assert.Contains("--volume", podProc.Requests[0].Argv);
         await Assert.ThrowsAsync<InvalidDataException>(() =>
             podSandbox.VerifyEvidenceAsync(new SandboxVerifyRequest("w", target, "dh", "+x", [], null), ct));
+    }
+
+    [Fact]
+    public async Task Resuming_after_lease_expiry_aborts_to_Expired_without_running_protected_mutations()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var clock = new ManualClock(new DateTimeOffset(2026, 12, 30, 12, 0, 0, TimeSpan.Zero));
+        var ledger = new FactoryEventLedger(DbPath, clock);
+        var leases = new FactoryLeaseStore(DbPath, clock);
+        var github = new FakeShepherdGitHubPort(CheckAndBotThreadSnapshot("coderabbitai"));
+        var sandbox = new FakeShepherdSandboxPort();
+        var memory = new FakeMemoryStore();
+        var fleet = ShepherdFleet();
+
+        // Interrupt right after LeaseGranted (event 6: snapshot, trigger, watermark_effect, precheck_passed, lease_effect, lease_granted).
+        var firstHost = new FactoryHostRunner(ledger, leases, github, sandbox, memory, clock);
+        var interrupted = await firstHost.RunAsync(
+            fleet,
+            "shepherd",
+            "rtkelly-labs/Diffra@pr/42",
+            new FactoryHostRunOptions(MaxNewEvents: 6),
+            ct);
+        Assert.Equal("interrupted", interrupted.Status);
+        Assert.Equal(WorkState.Held, interrupted.FinalPhase);
+
+        // Advance clock past the 15-minute lease TTL so the lease expires before resume!
+        clock.Advance(TimeSpan.FromMinutes(20));
+
+        var resumedHost = new FactoryHostRunner(ledger, leases, github, sandbox, memory, clock);
+        var expired = await resumedHost.RunAsync(fleet, "shepherd", "rtkelly-labs/Diffra@pr/42", cancellationToken: ct);
+
+        Assert.Equal(WorkState.Expired, expired.FinalPhase);
+        Assert.Empty(sandbox.ProduceRequests);
+        Assert.Empty(sandbox.VerifyRequests);
+        Assert.Equal(0, github.PushPrBranchCalls);
+        Assert.Empty(github.ResolvedThreads);
+    }
+
+    [Fact]
+    public async Task Subsequent_runs_create_fresh_passes_when_pr_state_changes_and_noop_when_unchanged()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var clock = new ManualClock(new DateTimeOffset(2026, 12, 30, 12, 0, 0, TimeSpan.Zero));
+        var ledger = new FactoryEventLedger(DbPath, clock);
+        var leases = new FactoryLeaseStore(DbPath, clock);
+        var healthySnap = new ShepherdPullRequestSnapshot(
+            new PullRequestTarget("rtkelly-labs/Diffra", 88, "feat/fresh"),
+            "head-v1",
+            "main",
+            HasConflict: false,
+            IsQueuedToLand: false,
+            IsLandingHead: false,
+            RepositoryHasMergeQueue: false,
+            FailedChecks: [],
+            UnresolvedThreads: []);
+        var github = new FakeShepherdGitHubPort(healthySnap) { NextPushCommitSha = "fix-pass-2" };
+        var sandbox = new FakeShepherdSandboxPort();
+        var memory = new FakeMemoryStore();
+        var fleet = ShepherdFleet();
+
+        var runner = new FactoryHostRunner(ledger, leases, github, sandbox, memory, clock);
+
+        // Pass 1: PR is healthy -> Skipped.
+        var pass1 = await runner.RunAsync(fleet, "shepherd", "rtkelly-labs/Diffra@pr/88", cancellationToken: ct);
+        Assert.Equal(WorkState.Skipped, pass1.FinalPhase);
+        Assert.Equal("work/shepherd-rtkelly-labs-diffra-pr-88", pass1.Stream);
+
+        // Re-run with unchanged PR -> unchanged no-op without mutating or opening a new stream.
+        var unchanged = await runner.RunAsync(fleet, "shepherd", "rtkelly-labs/Diffra@pr/88", cancellationToken: ct);
+        Assert.Equal("unchanged", unchanged.Status);
+        Assert.Equal(pass1.Stream, unchanged.Stream);
+        Assert.Empty(sandbox.ProduceRequests);
+
+        // PR later gets a failing check and CodeRabbit thread -> opens pass-2 and fixes it!
+        github.Snapshot = healthySnap with
+        {
+            FailedChecks = [new ShepherdCheckFailure("ci", "FAILURE", "test failed")],
+            UnresolvedThreads = [new ShepherdReviewThread("PRRT_new", "coderabbitai", "src/X.cs", 8, "Fix bug", false)],
+        };
+        var pass2 = await runner.RunAsync(fleet, "shepherd", "rtkelly-labs/Diffra@pr/88", cancellationToken: ct);
+        Assert.Equal(WorkState.Waiting, pass2.FinalPhase);
+        Assert.Equal("work/shepherd-rtkelly-labs-diffra-pr-88:pass-2", pass2.Stream);
+        Assert.Equal("fix-pass-2", pass2.PushedCommitSha);
+        Assert.Equal(["PRRT_new"], pass2.ResolvedThreads);
+
+        // PR later gets a human thread on new head -> opens pass-3 and escalates to Asking!
+        github.Snapshot = healthySnap with
+        {
+            HeadSha = "fix-pass-2",
+            UnresolvedThreads = [new ShepherdReviewThread("PRRT_human", "rtkelly13", "src/X.cs", 12, "Prefer record here?", false)],
+        };
+        var pass3 = await runner.RunAsync(fleet, "shepherd", "rtkelly-labs/Diffra@pr/88", cancellationToken: ct);
+        Assert.Equal(WorkState.Asking, pass3.FinalPhase);
+        Assert.Equal("work/shepherd-rtkelly-labs-diffra-pr-88:pass-3", pass3.Stream);
+        Assert.Single(sandbox.ProduceRequests);
+        Assert.Equal(1, github.PushPrBranchCalls);
     }
 }

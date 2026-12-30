@@ -229,6 +229,59 @@ public sealed class FactoryHostRunner
         var standDown = _ledger.FoldBotStandDown(botRow.Id, botConfig);
         var baseTarget = new WorkTarget(parsedTarget.Repository, parsedTarget.Ref);
 
+        // Distinguish crash recovery of an unfinished pass from a fresh observation of a previously finished PR.
+        ShepherdPullRequestSnapshot? preFetchedFreshSnapshot = null;
+        if (string.IsNullOrWhiteSpace(opts.WorkItemId))
+        {
+            var latestStream = _ledger.FindLatestStreamForTarget(stream);
+            if (latestStream is not null)
+            {
+                var latestStored = _ledger.ReadStream(latestStream);
+                var latestFold = _ledger.FoldWorkItem(latestStream, botConfig, standDown, baseTarget);
+                var prevApplied = BuildAppliedEffectLookup(latestStored);
+                var hasPendingEffects = latestFold.Effects.Any(e => !prevApplied.ContainsKey(FactoryEventLedger.EffectIdempotencyKey(e.IdempotencyKey)));
+                if (!IsPausedOrTerminal(latestFold.State.Phase) || hasPendingEffects)
+                {
+                    // Resume unfinished pass after crash (including when Waiting/Asking still has unapplied effects).
+                    stream = latestStream;
+                    workItemId = stream[5..];
+                }
+                else if (!opts.DryRun && parsedTarget.PullRequestNumber is { } prNum)
+                {
+                    // Previous pass finished: read fresh PR state and only start a new pass if watermark changed.
+                    var prevSnapshot = FindLatestPayload<SnapshotOutcomePayload>(prevApplied, "snapshot")?.Snapshot;
+                    var fresh = await _github.ReadSnapshotAsync(parsedTarget.Repository, prNum, cancellationToken).ConfigureAwait(false);
+                    if (prevSnapshot is not null && ComputeSnapshotSignature(prevSnapshot) == ComputeSnapshotSignature(fresh))
+                    {
+                        return new FactoryRunResult(
+                            Status: "unchanged",
+                            ExitCode: 0,
+                            BotId: botRow.Id,
+                            Target: parsedTarget.Canonical,
+                            WorkItemId: latestStream[5..],
+                            Stream: latestStream,
+                            FinalPhase: latestFold.State.Phase,
+                            StandDown: standDown.Flag,
+                            MemoryBackend: _memory.BackendName,
+                            PushedCommitSha: FindLatestPayload<PushOutcomePayload>(prevApplied, "push")?.CommitSha,
+                            ResolvedThreads: [],
+                            PlannedOrAppliedEffects: [],
+                            DoctorFindings: [],
+                            Detail: $"Target {parsedTarget.Canonical} watermark is unchanged since {latestStream} ({latestFold.State.Phase}).");
+                    }
+
+                    workItemId = NextPassWorkItemId(workItemId, latestStream[5..]);
+                    stream = $"work/{workItemId}";
+                    preFetchedFreshSnapshot = fresh;
+                }
+                else
+                {
+                    stream = latestStream;
+                    workItemId = stream[5..];
+                }
+            }
+        }
+
         if (opts.DryRun)
         {
             var existing = _ledger.FoldWorkItem(stream, botConfig, standDown, baseTarget);
@@ -274,7 +327,8 @@ public sealed class FactoryHostRunner
                     return BuildInterruptedResult(botRow, parsedTarget, workItemId, stream, botConfig, standDown, baseTarget, pushedCommitSha, resolvedThreads, appliedNames);
                 }
 
-                initialSnapshot = await _github.ReadSnapshotAsync(parsedTarget.Repository, prNumber, cancellationToken).ConfigureAwait(false);
+                initialSnapshot = preFetchedFreshSnapshot
+                    ?? await _github.ReadSnapshotAsync(parsedTarget.Repository, prNumber, cancellationToken).ConfigureAwait(false);
                 appliedNames.Add($"ReadSnapshot({snapshotEffectKey})");
                 _ = _ledger.AppendEffectApplied(stream, snapshotEffectKey, Serialize(new SnapshotOutcomePayload(initialSnapshot)), _clock.GetUtcNow());
                 budget.RecordAppend();
@@ -326,6 +380,44 @@ public sealed class FactoryHostRunner
                     if (!budget.CanAppend())
                     {
                         return BuildInterruptedResult(botRow, parsedTarget, workItemId, stream, botConfig, standDown, baseTarget, pushedCommitSha, resolvedThreads, appliedNames);
+                    }
+
+                    // Revalidate live lease ownership before executing any lease-protected effect on live run or resume.
+                    if (RequiresActiveLease(scheduled.Effect))
+                    {
+                        var expectedLeaseId = state.LeaseId ?? FindLatestPayload<LeaseOutcomePayload>(appliedByKey, "lease")?.LeaseId;
+                        var activeLease = _leases.FindActiveForWorkItem(workItemId);
+                        var leaseStillValid = !string.IsNullOrWhiteSpace(expectedLeaseId)
+                            && activeLease is not null
+                            && string.Equals(activeLease.LeaseId, expectedLeaseId, StringComparison.Ordinal)
+                            && _leases.RenewHeartbeat(activeLease.LeaseId, TimeSpan.FromMinutes(botRow.LeaseTtlMinutes)) is not null;
+                        if (!leaseStillValid)
+                        {
+                            if (state.HasActiveLease && !string.IsNullOrWhiteSpace(expectedLeaseId))
+                            {
+                                var expiredKey = $"lease-expired:{stream}:{expectedLeaseId}";
+                                _ = _ledger.AppendEvent(stream, new LeaseExpiredEvent(expectedLeaseId), expiredKey, _clock.GetUtcNow());
+                                budget.RecordAppend();
+                                progressed = true;
+                                break;
+                            }
+
+                            return new FactoryRunResult(
+                                Status: "lease_expired",
+                                ExitCode: 1,
+                                BotId: botRow.Id,
+                                Target: parsedTarget.Canonical,
+                                WorkItemId: workItemId,
+                                Stream: stream,
+                                FinalPhase: WorkState.Expired,
+                                StandDown: state.StandDown.Flag,
+                                MemoryBackend: _memory.BackendName,
+                                PushedCommitSha: pushedCommitSha,
+                                ResolvedThreads: resolvedThreads,
+                                PlannedOrAppliedEffects: appliedNames,
+                                DoctorFindings: [],
+                                Detail: $"Aborted before {scheduled.Effect.Kind}: lease '{expectedLeaseId ?? "none"}' expired or lost ownership.");
+                        }
                     }
 
                     var outcomePayload = await ExecuteEffectAsync(
@@ -705,21 +797,23 @@ public sealed class FactoryHostRunner
         CancellationToken cancellationToken)
     {
         var produced = FindLatestPayload<ProduceOutcomePayload>(appliedByKey, "produce");
+        var watermark = FindLatestPayload<WatermarkOutcomePayload>(appliedByKey, "watermark");
+        var expectedHeadSha = watermark?.Snapshot?.HeadSha ?? string.Empty;
         PushBranchResult pushed;
         if (produced?.IsLandingHeadRebase == true)
         {
-            var watermark = FindLatestPayload<WatermarkOutcomePayload>(appliedByKey, "watermark");
             if (watermark?.Snapshot is not { IsLandingHead: true, RepositoryHasMergeQueue: false })
             {
                 throw new InvalidOperationException($"Refusing to rebase non-head pull request {push.PullRequest.Repository}#{push.PullRequest.Number}.");
             }
 
-            pushed = await _github.RebaseLandingHeadAsync(push.PullRequest, cancellationToken).ConfigureAwait(false);
+            pushed = await _github.RebaseLandingHeadAsync(push.PullRequest, expectedHeadSha, cancellationToken).ConfigureAwait(false);
         }
         else
         {
             pushed = await _github.PushPrBranchAsync(
                 push.PullRequest,
+                expectedHeadSha,
                 produced?.DiffPatch ?? string.Empty,
                 $"fix(shepherd): address checks and automated review findings ({push.DiffHash})",
                 cancellationToken).ConfigureAwait(false);
@@ -803,6 +897,12 @@ public sealed class FactoryHostRunner
                     return outcome.Acquired
                         ? new LeaseGrantedEvent(outcome.LeaseId, reservation)
                         : new LeaseDeniedEvent(outcome.LeaseId, reservation);
+                }
+
+            case RenewLeaseEffect renew:
+                {
+                    var outcome = Deserialize<LeaseOutcomePayload>(appliedPayloadJson);
+                    return outcome.Acquired ? null : new LeaseExpiredEvent(renew.LeaseId);
                 }
 
             case RunCollectorEffect:
@@ -1001,6 +1101,36 @@ public sealed class FactoryHostRunner
 
     private static bool IsPausedOrTerminal(WorkState phase) =>
         WorkMachineDefinition.IsTerminal(phase) || phase is WorkState.Waiting or WorkState.Asking or WorkState.Parked;
+
+    private static bool RequiresActiveLease(WorkEffect effect) =>
+        effect is RunCollectorEffect
+            or ClassifyEffect
+            or RequestVotesEffect
+            or ProduceChangeEffect
+            or VerifyEvidenceEffect
+            or PushPrBranchEffect
+            or ResolveThreadEffect
+            or ApplyLabelEffect { Action: LabelAction.Set };
+
+    private static string NextPassWorkItemId(string baseWorkItemId, string previousWorkItemId)
+    {
+        const string marker = ":pass-";
+        var idx = previousWorkItemId.LastIndexOf(marker, StringComparison.Ordinal);
+        if (idx >= 0
+            && int.TryParse(previousWorkItemId[(idx + marker.Length)..], NumberStyles.None, CultureInfo.InvariantCulture, out var prevPass))
+        {
+            return $"{baseWorkItemId}{marker}{(prevPass + 1).ToString(CultureInfo.InvariantCulture)}";
+        }
+
+        return $"{baseWorkItemId}{marker}2";
+    }
+
+    private static string ComputeSnapshotSignature(ShepherdPullRequestSnapshot snap)
+    {
+        var checks = string.Join("|", snap.FailedChecks.OrderBy(c => c.Name, StringComparer.Ordinal).Select(c => $"{c.Name}:{c.Conclusion}"));
+        var threads = string.Join("|", snap.UnresolvedThreads.OrderBy(t => t.ThreadId, StringComparer.Ordinal).Select(t => $"{t.ThreadId}:{t.ReviewerLogin}:{t.IsDisputedOrDesignCall}"));
+        return ComputeSha256Hex($"{snap.HeadSha}|{snap.BaseBranch}|{snap.HasConflict}|{snap.IsQueuedToLand}|{snap.IsLandingHead}|{snap.RepositoryHasMergeQueue}|{checks}|{threads}");
+    }
 
     private static string DefaultWorkItemId(string botId, string canonicalTarget)
     {

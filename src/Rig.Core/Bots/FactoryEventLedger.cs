@@ -421,6 +421,27 @@ public sealed class FactoryEventLedger
     }
 
     /// <summary>
+    /// Returns the most recently written stream matching <paramref name="baseStream"/> or
+    /// <c>&lt;baseStream&gt;:pass-*</c>, or <see langword="null"/> when none exists yet.
+    /// </summary>
+    public string? FindLatestStreamForTarget(string baseStream)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(baseStream);
+        using var connection = RigDatabase.Open(_dbPath, _clock);
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT stream
+            FROM factory_events
+            WHERE stream = $exact OR stream LIKE $prefix
+            ORDER BY id DESC
+            LIMIT 1
+            """;
+        command.Parameters.AddWithValue("$exact", baseStream);
+        command.Parameters.AddWithValue("$prefix", $"{baseStream}:pass-%");
+        return command.ExecuteScalar() as string;
+    }
+
+    /// <summary>
     /// Folds the recorded <see cref="WorkEvent"/>s on <paramref name="stream"/> through <see cref="WorkMachine"/>,
     /// skipping host bookkeeping events while preserving exact ledger sequence numbers for deterministic effect keys.
     /// </summary>

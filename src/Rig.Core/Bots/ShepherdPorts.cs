@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using Rig.Core.Bots.Machines;
 using Rig.Core.Processes;
+using Rig.Core.Text;
 
 namespace Rig.Core.Bots;
 
@@ -60,9 +61,13 @@ public interface IShepherdGitHubPort
     /// <summary>Reads the current pull request snapshot (head SHA, checks, threads, conflict and queue state).</summary>
     Task<ShepherdPullRequestSnapshot> ReadSnapshotAsync(string repository, int pullRequestNumber, CancellationToken cancellationToken = default);
 
-    /// <summary>Pushes a diff previously produced by <see cref="IShepherdSandboxPort.ProduceChangeAsync"/> onto the leased non-default, non-fork PR branch.</summary>
+    /// <summary>
+    /// Pushes a diff previously produced by <see cref="IShepherdSandboxPort.ProduceChangeAsync"/> onto the leased
+    /// non-default, non-fork PR branch starting from verified <paramref name="expectedHeadSha"/>.
+    /// </summary>
     Task<PushBranchResult> PushPrBranchAsync(
         PullRequestTarget pullRequest,
+        string expectedHeadSha,
         string diffPatch,
         string commitMessage,
         CancellationToken cancellationToken = default);
@@ -82,9 +87,13 @@ public interface IShepherdGitHubPort
         LabelAction action,
         CancellationToken cancellationToken = default);
 
-    /// <summary>Rebases the single landing head PR onto its base branch and pushes with <c>--force-with-lease</c>.</summary>
+    /// <summary>
+    /// Rebases the single landing head PR onto its base branch from verified <paramref name="expectedHeadSha"/> and
+    /// pushes with <c>--force-with-lease</c>.
+    /// </summary>
     Task<PushBranchResult> RebaseLandingHeadAsync(
         PullRequestTarget pullRequest,
+        string expectedHeadSha,
         CancellationToken cancellationToken = default);
 }
 
@@ -267,7 +276,8 @@ public sealed class PodmanShepherdSandbox : IShepherdSandboxPort
 
 /// <summary>
 /// <c>gh</c>/<c>git</c>-backed implementation of <see cref="IShepherdGitHubPort"/> through <see cref="IProc"/>.
-/// Enforces non-default-branch and non-fork guards before every mutating operation.
+/// Queries actual repository merge-queue and oldest-queued landing-head state, verifies isolated PR checkouts
+/// against the target repository and expected head SHA, and enforces non-default-branch and non-fork guards.
 /// </summary>
 public sealed class GhShepherdGitHubPort : IShepherdGitHubPort
 {
@@ -317,11 +327,12 @@ public sealed class GhShepherdGitHubPort : IShepherdGitHubPort
         var authorLogin = pr.Author?.Login ?? string.Empty;
         var isDependencyBot = authorLogin.Contains("renovate", StringComparison.OrdinalIgnoreCase)
             || authorLogin.Contains("dependabot", StringComparison.OrdinalIgnoreCase);
+        var baseBranch = string.IsNullOrWhiteSpace(pr.BaseRefName) ? "main" : pr.BaseRefName;
         var target = new PullRequestTarget(
             Repository: repository,
             Number: pullRequestNumber,
             BranchName: pr.HeadRefName ?? string.Empty,
-            DefaultBranchName: string.IsNullOrWhiteSpace(pr.BaseRefName) ? "main" : pr.BaseRefName,
+            DefaultBranchName: baseBranch,
             IsFork: pr.IsCrossRepository,
             IsDependencyBotPr: isDependencyBot);
 
@@ -336,16 +347,22 @@ public sealed class GhShepherdGitHubPort : IShepherdGitHubPort
                 check.DetailsUrl ?? check.Conclusion!))
             .ToList();
 
-        var threads = await ReadUnresolvedThreadsAsync(repository, pullRequestNumber, cancellationToken).ConfigureAwait(false);
+        var isQueuedToLand = pr.AutoMergeRequest is not null;
+        var (threads, hasMergeQueue, isLandingHead) = await ReadGraphQlContextAsync(
+            repository,
+            pullRequestNumber,
+            baseBranch,
+            isQueuedToLand,
+            cancellationToken).ConfigureAwait(false);
 
         return new ShepherdPullRequestSnapshot(
             PullRequest: target,
             HeadSha: pr.HeadRefOid ?? string.Empty,
-            BaseBranch: target.DefaultBranchName,
+            BaseBranch: baseBranch,
             HasConflict: string.Equals(pr.Mergeable, "CONFLICTING", StringComparison.OrdinalIgnoreCase),
-            IsQueuedToLand: pr.AutoMergeRequest is not null,
-            IsLandingHead: pr.AutoMergeRequest is not null,
-            RepositoryHasMergeQueue: false,
+            IsQueuedToLand: isQueuedToLand,
+            IsLandingHead: isLandingHead,
+            RepositoryHasMergeQueue: hasMergeQueue,
             FailedChecks: failedChecks,
             UnresolvedThreads: threads);
     }
@@ -353,38 +370,59 @@ public sealed class GhShepherdGitHubPort : IShepherdGitHubPort
     /// <inheritdoc />
     public async Task<PushBranchResult> PushPrBranchAsync(
         PullRequestTarget pullRequest,
+        string expectedHeadSha,
         string diffPatch,
         string commitMessage,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(pullRequest);
+        ArgumentException.ThrowIfNullOrWhiteSpace(expectedHeadSha);
         ArgumentException.ThrowIfNullOrWhiteSpace(commitMessage);
 
         EnsureMutablePullRequestBranch(pullRequest);
 
-        if (!string.IsNullOrWhiteSpace(diffPatch))
+        var (workDir, isEphemeral) = await PrepareVerifiedCheckoutAsync(
+            pullRequest,
+            expectedHeadSha,
+            fetchBaseBranch: false,
+            cancellationToken).ConfigureAwait(false);
+        try
         {
-            string[] applyArgv = ["git", "apply", "--index", "-"];
-            var applied = await _proc.RunAsync(
-                new ProcRequest(applyArgv) { WorkingDirectory = _workingDirectory, StdinText = diffPatch },
-                cancellationToken).ConfigureAwait(false);
-            applied.EnsureOk(applyArgv);
+            if (!string.IsNullOrWhiteSpace(diffPatch))
+            {
+                string[] applyArgv = ["git", "apply", "--index", "-"];
+                var applied = await _proc.RunAsync(
+                    new ProcRequest(applyArgv) { WorkingDirectory = workDir, StdinText = diffPatch },
+                    cancellationToken).ConfigureAwait(false);
+                applied.EnsureOk(applyArgv);
+            }
+
+            string[] commitArgv = ["git", "commit", "-m", commitMessage];
+            var committed = await _proc.RunAsync(new ProcRequest(commitArgv) { WorkingDirectory = workDir }, cancellationToken).ConfigureAwait(false);
+            committed.EnsureOk(commitArgv);
+
+            string[] revArgv = ["git", "rev-parse", "HEAD"];
+            var rev = await _proc.RunAsync(new ProcRequest(revArgv) { WorkingDirectory = workDir }, cancellationToken).ConfigureAwait(false);
+            rev.EnsureOk(revArgv);
+            var sha = rev.Out.Trim();
+
+            string[] pushArgv =
+            [
+                "git",
+                "push",
+                $"--force-with-lease=refs/heads/{pullRequest.BranchName}:{expectedHeadSha}",
+                "origin",
+                $"HEAD:refs/heads/{pullRequest.BranchName}",
+            ];
+            var pushed = await _proc.RunAsync(new ProcRequest(pushArgv) { WorkingDirectory = workDir }, cancellationToken).ConfigureAwait(false);
+            pushed.EnsureOk(pushArgv);
+
+            return new PushBranchResult(sha, pullRequest.BranchName);
         }
-
-        string[] commitArgv = ["git", "commit", "-m", commitMessage];
-        var committed = await _proc.RunAsync(new ProcRequest(commitArgv) { WorkingDirectory = _workingDirectory }, cancellationToken).ConfigureAwait(false);
-        committed.EnsureOk(commitArgv);
-
-        string[] revArgv = ["git", "rev-parse", "HEAD"];
-        var rev = await _proc.RunAsync(new ProcRequest(revArgv) { WorkingDirectory = _workingDirectory }, cancellationToken).ConfigureAwait(false);
-        rev.EnsureOk(revArgv);
-        var sha = rev.Out.Trim();
-
-        string[] pushArgv = ["git", "push", "--force-with-lease", "origin", $"HEAD:{pullRequest.BranchName}"];
-        var pushed = await _proc.RunAsync(new ProcRequest(pushArgv) { WorkingDirectory = _workingDirectory }, cancellationToken).ConfigureAwait(false);
-        pushed.EnsureOk(pushArgv);
-
-        return new PushBranchResult(sha, pullRequest.BranchName);
+        finally
+        {
+            CleanupEphemeralCheckout(workDir, isEphemeral);
+        }
     }
 
     /// <inheritdoc />
@@ -463,36 +501,135 @@ public sealed class GhShepherdGitHubPort : IShepherdGitHubPort
     /// <inheritdoc />
     public async Task<PushBranchResult> RebaseLandingHeadAsync(
         PullRequestTarget pullRequest,
+        string expectedHeadSha,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(pullRequest);
+        ArgumentException.ThrowIfNullOrWhiteSpace(expectedHeadSha);
         EnsureMutablePullRequestBranch(pullRequest);
 
-        string[] rebaseArgv = ["git", "rebase", $"origin/{pullRequest.DefaultBranchName}"];
-        var rebased = await _proc.RunAsync(new ProcRequest(rebaseArgv) { WorkingDirectory = _workingDirectory }, cancellationToken).ConfigureAwait(false);
-        rebased.EnsureOk(rebaseArgv);
+        var (workDir, isEphemeral) = await PrepareVerifiedCheckoutAsync(
+            pullRequest,
+            expectedHeadSha,
+            fetchBaseBranch: true,
+            cancellationToken).ConfigureAwait(false);
+        try
+        {
+            string[] rebaseArgv = ["git", "rebase", $"refs/remotes/origin/{pullRequest.DefaultBranchName}"];
+            var rebased = await _proc.RunAsync(new ProcRequest(rebaseArgv) { WorkingDirectory = workDir }, cancellationToken).ConfigureAwait(false);
+            rebased.EnsureOk(rebaseArgv);
 
-        string[] revArgv = ["git", "rev-parse", "HEAD"];
-        var rev = await _proc.RunAsync(new ProcRequest(revArgv) { WorkingDirectory = _workingDirectory }, cancellationToken).ConfigureAwait(false);
-        rev.EnsureOk(revArgv);
-        var sha = rev.Out.Trim();
+            string[] revArgv = ["git", "rev-parse", "HEAD"];
+            var rev = await _proc.RunAsync(new ProcRequest(revArgv) { WorkingDirectory = workDir }, cancellationToken).ConfigureAwait(false);
+            rev.EnsureOk(revArgv);
+            var sha = rev.Out.Trim();
 
-        string[] pushArgv = ["git", "push", "--force-with-lease", "origin", $"HEAD:{pullRequest.BranchName}"];
-        var pushed = await _proc.RunAsync(new ProcRequest(pushArgv) { WorkingDirectory = _workingDirectory }, cancellationToken).ConfigureAwait(false);
-        pushed.EnsureOk(pushArgv);
+            string[] pushArgv =
+            [
+                "git",
+                "push",
+                $"--force-with-lease=refs/heads/{pullRequest.BranchName}:{expectedHeadSha}",
+                "origin",
+                $"HEAD:refs/heads/{pullRequest.BranchName}",
+            ];
+            var pushed = await _proc.RunAsync(new ProcRequest(pushArgv) { WorkingDirectory = workDir }, cancellationToken).ConfigureAwait(false);
+            pushed.EnsureOk(pushArgv);
 
-        return new PushBranchResult(sha, pullRequest.BranchName);
+            return new PushBranchResult(sha, pullRequest.BranchName);
+        }
+        finally
+        {
+            CleanupEphemeralCheckout(workDir, isEphemeral);
+        }
     }
 
-    private async Task<IReadOnlyList<ShepherdReviewThread>> ReadUnresolvedThreadsAsync(
+    private async Task<(string WorkDir, bool IsEphemeral)> PrepareVerifiedCheckoutAsync(
+        PullRequestTarget pullRequest,
+        string expectedHeadSha,
+        bool fetchBaseBranch,
+        CancellationToken cancellationToken)
+    {
+        string workDir;
+        bool isEphemeral;
+        if (!string.IsNullOrWhiteSpace(_workingDirectory))
+        {
+            workDir = _workingDirectory;
+            isEphemeral = false;
+            string[] remoteArgv = ["git", "remote", "get-url", "origin"];
+            var remote = await _proc.RunAsync(new ProcRequest(remoteArgv) { WorkingDirectory = workDir }, cancellationToken).ConfigureAwait(false);
+            remote.EnsureOk(remoteArgv);
+            var slug = RepoSlug.FromRemote(remote.Out.Trim());
+            if (slug is null || !slug.FullName.Equals(pullRequest.Repository, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException(
+                    $"Checkout at '{workDir}' has origin '{remote.Out.Trim()}', which does not match target repository '{pullRequest.Repository}'.");
+            }
+        }
+        else
+        {
+            workDir = Path.Join(Path.GetTempPath(), $"rig-shepherd-{Guid.NewGuid():N}");
+            _ = Directory.CreateDirectory(workDir);
+            isEphemeral = true;
+
+            string[] initArgv = ["git", "init", "--quiet"];
+            (await _proc.RunAsync(new ProcRequest(initArgv) { WorkingDirectory = workDir }, cancellationToken).ConfigureAwait(false)).EnsureOk(initArgv);
+
+            string[] addRemoteArgv = ["git", "remote", "add", "origin", $"https://github.com/{pullRequest.Repository}.git"];
+            (await _proc.RunAsync(new ProcRequest(addRemoteArgv) { WorkingDirectory = workDir }, cancellationToken).ConfigureAwait(false)).EnsureOk(addRemoteArgv);
+        }
+
+        try
+        {
+            if (fetchBaseBranch)
+            {
+                string[] fetchBaseArgv = ["git", "fetch", "origin", $"+refs/heads/{pullRequest.DefaultBranchName}:refs/remotes/origin/{pullRequest.DefaultBranchName}"];
+                (await _proc.RunAsync(new ProcRequest(fetchBaseArgv) { WorkingDirectory = workDir }, cancellationToken).ConfigureAwait(false)).EnsureOk(fetchBaseArgv);
+            }
+
+            string[] fetchPrArgv = ["git", "fetch", "origin", $"+refs/heads/{pullRequest.BranchName}:refs/remotes/origin/{pullRequest.BranchName}"];
+            (await _proc.RunAsync(new ProcRequest(fetchPrArgv) { WorkingDirectory = workDir }, cancellationToken).ConfigureAwait(false)).EnsureOk(fetchPrArgv);
+
+            string[] revArgv = ["git", "rev-parse", $"refs/remotes/origin/{pullRequest.BranchName}"];
+            var fetched = await _proc.RunAsync(new ProcRequest(revArgv) { WorkingDirectory = workDir }, cancellationToken).ConfigureAwait(false);
+            fetched.EnsureOk(revArgv);
+            var observedSha = fetched.Out.Trim();
+            if (!observedSha.Equals(expectedHeadSha, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException(
+                    $"Target PR branch '{pullRequest.BranchName}' head moved to '{observedSha}', expected '{expectedHeadSha}'.");
+            }
+
+            string[] checkoutArgv = ["git", "checkout", "--detach", observedSha];
+            (await _proc.RunAsync(new ProcRequest(checkoutArgv) { WorkingDirectory = workDir }, cancellationToken).ConfigureAwait(false)).EnsureOk(checkoutArgv);
+
+            return (workDir, isEphemeral);
+        }
+        catch
+        {
+            CleanupEphemeralCheckout(workDir, isEphemeral);
+            throw;
+        }
+    }
+
+    private static void CleanupEphemeralCheckout(string workDir, bool isEphemeral)
+    {
+        if (isEphemeral && Directory.Exists(workDir))
+        {
+            Directory.Delete(workDir, recursive: true);
+        }
+    }
+
+    private async Task<(IReadOnlyList<ShepherdReviewThread> Threads, bool RepositoryHasMergeQueue, bool IsLandingHead)> ReadGraphQlContextAsync(
         string repository,
         int pullRequestNumber,
+        string baseBranch,
+        bool isQueuedToLand,
         CancellationToken cancellationToken)
     {
         var parts = repository.Split('/', 2, StringSplitOptions.TrimEntries);
         if (parts.Length != 2)
         {
-            return [];
+            return ([], false, false);
         }
 
         string[] argv =
@@ -501,23 +638,29 @@ public sealed class GhShepherdGitHubPort : IShepherdGitHubPort
             "api",
             "graphql",
             "-f",
-            "query=query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:50){nodes{id isResolved path line comments(first:1){nodes{author{login} body}}}}}}}",
+            "query=query($owner:String!,$name:String!,$number:Int!,$baseBranch:String!){repository(owner:$owner,name:$name){mergeQueue(branch:$baseBranch){id} pullRequest(number:$number){reviewThreads(first:50){nodes{id isResolved path line comments(first:1){nodes{author{login} body}}}}} pullRequests(states:OPEN,first:100,orderBy:{field:CREATED_AT,direction:ASC}){nodes{number autoMergeRequest{enabledAt}}}}}",
             "-f",
             $"owner={parts[0]}",
             "-f",
             $"name={parts[1]}",
             "-F",
             $"number={pullRequestNumber.ToString(CultureInfo.InvariantCulture)}",
+            "-f",
+            $"baseBranch={baseBranch}",
         ];
         var ran = await _proc.RunAsync(new ProcRequest(argv) { WorkingDirectory = _workingDirectory }, cancellationToken).ConfigureAwait(false);
         if (!ran.Ok || string.IsNullOrWhiteSpace(ran.Out))
         {
-            return [];
+            // Fail safe: when GraphQL queue metadata is unavailable, never claim landing head.
+            return ([], false, false);
         }
 
-        var response = JsonSerializer.Deserialize<ThreadsGraphQlWire>(ran.Out, JsonOptions);
-        var nodes = response?.Data?.Repository?.PullRequest?.ReviewThreads?.Nodes ?? [];
-        var list = new List<ShepherdReviewThread>();
+        var response = JsonSerializer.Deserialize<ContextGraphQlWire>(ran.Out, JsonOptions);
+        var repo = response?.Data?.Repository;
+        var hasMergeQueue = repo?.MergeQueue is not null;
+
+        var nodes = repo?.PullRequest?.ReviewThreads?.Nodes ?? [];
+        var threads = new List<ShepherdReviewThread>();
         foreach (var node in nodes)
         {
             if (node.IsResolved || string.IsNullOrWhiteSpace(node.Id))
@@ -527,7 +670,7 @@ public sealed class GhShepherdGitHubPort : IShepherdGitHubPort
 
             var first = node.Comments?.Nodes?.FirstOrDefault();
             var login = first?.Author?.Login ?? "ghost";
-            list.Add(new ShepherdReviewThread(
+            threads.Add(new ShepherdReviewThread(
                 node.Id,
                 login,
                 node.Path ?? string.Empty,
@@ -536,7 +679,18 @@ public sealed class GhShepherdGitHubPort : IShepherdGitHubPort
                 IsResolved: false));
         }
 
-        return list;
+        var isLandingHead = false;
+        if (isQueuedToLand && !hasMergeQueue)
+        {
+            var queued = (repo?.PullRequests?.Nodes ?? [])
+                .Where(n => n.AutoMergeRequest is not null)
+                .OrderBy(n => n.AutoMergeRequest!.EnabledAt ?? DateTimeOffset.MaxValue)
+                .ThenBy(n => n.Number)
+                .ToList();
+            isLandingHead = queued.Count > 0 && queued[0].Number == pullRequestNumber;
+        }
+
+        return (threads, hasMergeQueue, isLandingHead);
     }
 
     private static void EnsureMutablePullRequestBranch(PullRequestTarget pullRequest)
@@ -566,6 +720,14 @@ public sealed class GhShepherdGitHubPort : IShepherdGitHubPort
         List<PrCheckWire>? StatusCheckRollup,
         PrAuthorWire? Author);
 
+    private sealed record MergeQueueWire(string? Id);
+
+    private sealed record AutoMergeWire(DateTimeOffset? EnabledAt);
+
+    private sealed record OpenPrNodeWire(int Number, AutoMergeWire? AutoMergeRequest);
+
+    private sealed record OpenPrListWire(List<OpenPrNodeWire>? Nodes);
+
     private sealed record ThreadAuthorWire(string? Login);
 
     private sealed record ThreadCommentWire(ThreadAuthorWire? Author, string? Body);
@@ -578,9 +740,12 @@ public sealed class GhShepherdGitHubPort : IShepherdGitHubPort
 
     private sealed record ThreadPrWire(ThreadListWire? ReviewThreads);
 
-    private sealed record ThreadRepoWire(ThreadPrWire? PullRequest);
+    private sealed record ContextRepoWire(
+        MergeQueueWire? MergeQueue,
+        ThreadPrWire? PullRequest,
+        OpenPrListWire? PullRequests);
 
-    private sealed record ThreadDataWire(ThreadRepoWire? Repository);
+    private sealed record ContextDataWire(ContextRepoWire? Repository);
 
-    private sealed record ThreadsGraphQlWire(ThreadDataWire? Data);
+    private sealed record ContextGraphQlWire(ContextDataWire? Data);
 }

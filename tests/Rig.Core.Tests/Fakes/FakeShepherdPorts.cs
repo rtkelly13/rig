@@ -33,7 +33,7 @@ public sealed class FakeShepherdGitHubPort(ShepherdPullRequestSnapshot snapshot)
 
     public List<RecordedLabelAction> LabelActions { get; } = [];
 
-    public List<(PullRequestTarget PullRequest, string DiffPatch, string CommitMessage)> Pushes { get; } = [];
+    public List<(PullRequestTarget PullRequest, string ExpectedHeadSha, string DiffPatch, string CommitMessage)> Pushes { get; } = [];
 
     public Task<ShepherdPullRequestSnapshot> ReadSnapshotAsync(
         string repository,
@@ -46,12 +46,13 @@ public sealed class FakeShepherdGitHubPort(ShepherdPullRequestSnapshot snapshot)
 
     public Task<PushBranchResult> PushPrBranchAsync(
         PullRequestTarget pullRequest,
+        string expectedHeadSha,
         string diffPatch,
         string commitMessage,
         CancellationToken cancellationToken = default)
     {
         PushPrBranchCalls++;
-        Pushes.Add((pullRequest, diffPatch, commitMessage));
+        Pushes.Add((pullRequest, expectedHeadSha, diffPatch, commitMessage));
         return Task.FromResult(new PushBranchResult(NextPushCommitSha, pullRequest.BranchName));
     }
 
@@ -78,6 +79,7 @@ public sealed class FakeShepherdGitHubPort(ShepherdPullRequestSnapshot snapshot)
 
     public Task<PushBranchResult> RebaseLandingHeadAsync(
         PullRequestTarget pullRequest,
+        string expectedHeadSha,
         CancellationToken cancellationToken = default)
     {
         RebaseLandingHeadCalls++;
