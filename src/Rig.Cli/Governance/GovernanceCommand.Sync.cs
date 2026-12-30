@@ -4,7 +4,6 @@ using System.Text.Json.Nodes;
 using Rig.Cli.Rendering;
 using Rig.Core.Governance;
 using Rig.Core.Processes;
-using Rig.Core.Roots;
 using Rig.Core.Text;
 
 namespace Rig.Cli.Governance;
@@ -323,8 +322,8 @@ internal sealed partial class GovernanceCommand
 
     private (RepoPolicies Policies, GovernedRepos Repos) Governed()
     {
-        var policies = RepoPolicies.Load(host.PolicyFile);
-        var scopes = EstateScopes.Load(host.ScopesFile);
+        var policies = RepoPolicies.Load(host.PolicyFile, host.PolicyOverlayFile);
+        var scopes = host.Scopes();
         return (policies, new GovernedRepos(proc, new Git(proc, host.CodeRoot), scopes, policies));
     }
 

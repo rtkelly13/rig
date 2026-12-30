@@ -27,8 +27,7 @@ internal static class HostRoutes
             var changed = FrontendFiles.Changed(settings.TemplatesDir);
             return WebJson.Open(context, new MtimeView(changed.Overall, changed.Css, settings.IsPreview));
         });
-        routes.MapGet("/api/estate", (HttpContext context) =>
-            WebJson.Open(context, EstateCatalogue.Load(settings.RegistryFile, settings.WorkingDirectory, settings.AssetsRoot)));
+        routes.MapGet("/api/estate", () => Estate(settings));
         routes.MapPost("/api/db/backup", (HttpContext context) =>
         {
             try
@@ -47,7 +46,24 @@ internal static class HostRoutes
             }
         });
     }
+
+    // Names private repositories once an overlay is in use, so unlike the host's other answers it is not open to every origin.
+    private static IResult Estate(WebHostSettings settings)
+    {
+        try
+        {
+            return WebJson.Answer(EstateCatalogue.Load(settings.RegistryFile, settings.WorkingDirectory, settings.AssetsRoot, settings.RegistryOverlayFile()));
+        }
+        catch (InvalidDataException e)
+        {
+            return WebJson.Answer(new EstateError(e.Message), StatusCodes.Status503ServiceUnavailable);
+        }
+    }
 }
+
+/// <summary>The answer to <c>GET /api/estate</c> when this machine's own config cannot be used.</summary>
+/// <param name="Error">What to fix, and where.</param>
+internal sealed record EstateError(string Error);
 
 /// <summary>The answer to <c>POST /api/db/backup</c>.</summary>
 /// <param name="Status"><c>ok</c> when a copy was written.</param>

@@ -14,7 +14,8 @@ namespace Rig.Cli.Governance;
 /// <param name="CodeRoot">The code root: its <c>personal</c> folder holds the estate, and git is hardened beneath it.</param>
 /// <param name="Cwd">The working directory: the default target, and where a local <c>config/repo_policies.json</c> wins.</param>
 /// <param name="Checkout">The rig checkout, whose <c>config/</c> holds the policy and the estate scopes.</param>
-internal sealed record GovernanceHost(string CodeRoot, string Cwd, string Checkout)
+/// <param name="Overlay">This machine's own config folder, laid over the checkout's; none when null.</param>
+internal sealed record GovernanceHost(string CodeRoot, string Cwd, string Checkout, ConfigOverlay? Overlay = null)
 {
     /// <summary>The personal estate folder.</summary>
     public string PersonalDir => Rig.Core.Roots.CodeRoot.Personal(CodeRoot);
@@ -25,6 +26,15 @@ internal sealed record GovernanceHost(string CodeRoot, string Cwd, string Checko
     /// <summary>The policy: the working directory's <c>config/repo_policies.json</c> when it has one, else the checkout's.</summary>
     public string PolicyFile =>
         Path.Join(Cwd, "config", RepoPolicies.FileName) is var local && File.Exists(local) ? local : Path.Join(Checkout, "config", RepoPolicies.FileName);
+
+    /// <summary>The private policy overlay file, or null when there is no overlay.</summary>
+    public string? PolicyOverlayFile => Overlay?.FileFor(RepoPolicies.FileName);
+
+    /// <summary>The private managed-projects overlay file, or null when there is no overlay.</summary>
+    public string? ManagedProjectsOverlayFile => Overlay?.FileFor(Rig.Core.Workspace.ManagedProjects.FileName);
+
+    /// <summary>Whose repos the estate holds: the overlay's scopes when it has them, else <see cref="ScopesFile"/>'s.</summary>
+    public EstateScopes Scopes() => EstateScopes.Load(ScopesFile, Overlay?.FileFor(EstateScopes.FileName));
 }
 
 /// <summary>
@@ -106,8 +116,8 @@ internal sealed partial class GovernanceCommand(
 
     private async Task<int> AgentsAuditAsync(AuditOptions options, CancellationToken cancellationToken)
     {
-        var policies = RepoPolicies.Load(host.PolicyFile);
-        var scopes = EstateScopes.Load(host.ScopesFile);
+        var policies = RepoPolicies.Load(host.PolicyFile, host.PolicyOverlayFile);
+        var scopes = host.Scopes();
         var git = new Git(proc, host.CodeRoot);
         var audit = new AgentsMdAudit(git, time);
 

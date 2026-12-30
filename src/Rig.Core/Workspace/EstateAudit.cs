@@ -143,8 +143,8 @@ public sealed class EstateAudit(Git git, EstateScopes scopes)
             return new(estateDir, 0, managed, worktrees, unmanaged, missing, blocked, system, retained);
         }
 
-        var retainedNames = specs.Where(s => !s.Enabled).Select(s => s.Name).ToHashSet(StringComparer.Ordinal);
-        var discovered = new HashSet<string>(StringComparer.Ordinal);
+        var retainedNames = specs.Where(s => !s.Enabled).Select(s => s.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var discovered = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var entries = Directory.EnumerateFileSystemEntries(estateDir)
             .OrderBy(path => Path.GetFileName(path).ToLowerInvariant(), StringComparer.Ordinal)
             .ToList();
@@ -169,7 +169,7 @@ public sealed class EstateAudit(Git git, EstateScopes scopes)
             if (Directory.Exists(dotGit))
             {
                 var remote = await RemoteAsync(path).ConfigureAwait(false);
-                var spec = specs.FirstOrDefault(s => s.Name == name && s.Enabled);
+                var spec = specs.FirstOrDefault(s => s.Enabled && Named(s, name));
                 if (spec is not null)
                 {
                     if (scopes.OrgFolderOf(spec.Repo) is not null)
@@ -234,7 +234,7 @@ public sealed class EstateAudit(Git git, EstateScopes scopes)
                     blocked.Add(new(spec.Name, expected, kind, kind != EstateItemKind.UnmanagedFile, remote, detail));
                 }
             }
-            else if (!Path.Exists(expected) && !skip.Contains(spec.Name))
+            else if (!Path.Exists(expected) && !skip.Contains(spec.Name, StringComparer.OrdinalIgnoreCase))
             {
                 missing.Add(spec);
             }
@@ -314,9 +314,12 @@ public sealed class EstateAudit(Git git, EstateScopes scopes)
 
     private static string MismatchDetail(string? remote, ManagedRepoSpec spec) => $"Remote URL mismatch: local '{remote}' != declared '{spec.Repo}'";
 
+    // An overlay may spell a name differently from the clone on disk; a clone that is only spelled differently must never look unmanaged.
+    private static bool Named(ManagedRepoSpec spec, string name) => string.Equals(spec.Name, name, StringComparison.OrdinalIgnoreCase);
+
     private static string RetainedDetail(IReadOnlyList<ManagedRepoSpec> specs, string name)
     {
-        var description = specs.FirstOrDefault(s => s.Name == name)?.Description ?? string.Empty;
+        var description = specs.FirstOrDefault(s => Named(s, name))?.Description ?? string.Empty;
         return description.Length > 0 ? $"Retained archive ({description})" : "Retained archive";
     }
 
