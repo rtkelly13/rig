@@ -228,14 +228,14 @@ internal sealed class OrcaCommand(WorkspaceHost host, OrcaHost orca, IProc proc,
                     var specs = OrcaAutomationsLoader.LoadDirectory(automationsDir);
                     actions.AddRange(await OrcaAutomationsSync.SyncAsync(
                         specs,
-                        AutomationsCodeRoot(args.Root),
+                        AutomationsCodeRoot(args.Root, remote: false),
                         CurrentMachineRole(),
                         OrcaAutomationsSync.OsName(orca.Locations.Os),
                         args.Apply,
                         cli,
                         cancellationToken).ConfigureAwait(false));
                 }
-                catch (InvalidDataException e)
+                catch (Exception e) when (e is InvalidDataException or IOException or UnauthorizedAccessException)
                 {
                     actions.Add(new SyncAction("automations", "error", "config", string.Empty, string.Empty, false, e.Message));
                 }
@@ -283,14 +283,15 @@ internal sealed class OrcaCommand(WorkspaceHost host, OrcaHost orca, IProc proc,
         {
             specs = OrcaAutomationsLoader.LoadDirectory(automationsDir);
         }
-        catch (Exception e) when (e is InvalidDataException or IOException)
+        catch (Exception e) when (e is InvalidDataException or IOException or UnauthorizedAccessException)
         {
             await orca.Error.WriteLineAsync(e.Message, cancellationToken).ConfigureAwait(false);
             return 1;
         }
 
         var userData = orca.Locations.UserData(args.OrcaData);
-        if (string.IsNullOrWhiteSpace(args.Environment))
+        var remote = !string.IsNullOrWhiteSpace(args.Environment);
+        if (!remote)
         {
             var live = new OrcaLive(OrcaLive.TryConnect(orca.Locations.RuntimeMetadata(userData), orca.Exchange));
             if (await live.LaunchArgsAsync(cancellationToken).ConfigureAwait(false) is null)
@@ -304,7 +305,7 @@ internal sealed class OrcaCommand(WorkspaceHost host, OrcaHost orca, IProc proc,
         var currentOs = osOverride ?? OrcaAutomationsSync.OsName(orca.Locations.Os);
         var actions = await OrcaAutomationsSync.SyncAsync(
             specs,
-            AutomationsCodeRoot(args.Root),
+            AutomationsCodeRoot(args.Root, remote),
             machineRole,
             currentOs,
             args.Apply,
@@ -409,7 +410,7 @@ internal sealed class OrcaCommand(WorkspaceHost host, OrcaHost orca, IProc proc,
         return false;
     }
 
-    private string AutomationsCodeRoot(string? root)
+    private string AutomationsCodeRoot(string? root, bool remote)
     {
         if (string.IsNullOrWhiteSpace(root))
         {
@@ -417,11 +418,13 @@ internal sealed class OrcaCommand(WorkspaceHost host, OrcaHost orca, IProc proc,
             return Path.GetDirectoryName(personal) ?? personal;
         }
 
-        if (root.Length > 0 && root[0] == '/' && !root.StartsWith("//", StringComparison.Ordinal))
+        var isPosixRoot = root.Length > 0 && root[0] == '/' && !root.StartsWith("//", StringComparison.Ordinal);
+        var isDriveRoot = root.Length >= 2 && char.IsAsciiLetter(root[0]) && root[1] == ':';
+        if ((remote && (isPosixRoot || isDriveRoot)) || (!OperatingSystem.IsWindows() && isDriveRoot))
         {
             var posix = OrcaPaths.Posix(root);
             var slash = posix.AsSpan().LastIndexOf('/');
-            return slash > 0 ? posix[..slash] : "/";
+            return slash > 0 ? posix[..slash] : isPosixRoot ? "/" : posix;
         }
 
         var estate = PathResolution.Resolve(root);

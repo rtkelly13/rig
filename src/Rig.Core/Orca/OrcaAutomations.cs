@@ -280,7 +280,7 @@ public static class OrcaAutomationsLoader
         YamlValue? loaded;
         try
         {
-            loaded = VaultYaml.Load(yamlText);
+            loaded = VaultYaml.Load(yamlText, rejectDuplicateKeys: true);
         }
         catch (VaultYamlException exception)
         {
@@ -576,7 +576,7 @@ public static class OrcaAutomationsSync
                 "unset",
                 "personal or factory",
                 false,
-                "Set machine role with rig factory role set personal|factory before syncing role-scoped automations"));
+                "Set machine role with rig factory role personal|factory before syncing role-scoped automations"));
         }
 
         var listOutput = await cli.RunAsync(ListArgs(environment), cancellationToken).ConfigureAwait(false);

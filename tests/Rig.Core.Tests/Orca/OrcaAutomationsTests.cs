@@ -146,6 +146,7 @@ public sealed class OrcaAutomationsTests : IDisposable
     [InlineData("---\n- a\n- b\n---\nPrompt", "frontmatter")]
     [InlineData("---\nname: [unclosed\n---\nPrompt", "malformed YAML")]
     [InlineData("---\n123: bad\n---\nPrompt", "frontmatter")]
+    [InlineData("---\nname: x\nenabled: false\nenabled: true\nrole: personal\nprovider: p\nschedule: s\nrepo: a/b\nworkspace_mode: existing\n---\nPrompt", "duplicate key 'enabled'")]
     [InlineData("---\nname: x\nrole: personal\nprovider: p\nschedule: s\nrepo: a/b\nworkspace_mode: existing\nextra_field: 1\n---\nPrompt", "extra_field")]
     [InlineData("---\nrole: personal\nprovider: p\nschedule: s\nrepo: a/b\nworkspace_mode: existing\n---\nPrompt", "name")]
     [InlineData("---\nname: 123\nrole: personal\nprovider: p\nschedule: s\nrepo: a/b\nworkspace_mode: existing\n---\nPrompt", "name")]
@@ -303,7 +304,7 @@ public sealed class OrcaAutomationsTests : IDisposable
 
         var roleNotice = Assert.Single(actions, a => a.Field == "machine_role");
         Assert.Equal(("automations", "manual", "unset", "personal or factory", false), (roleNotice.Repo, roleNotice.Action, roleNotice.OldValue, roleNotice.NewValue, roleNotice.Applied));
-        Assert.Contains("rig factory role set personal|factory", roleNotice.Detail, StringComparison.Ordinal);
+        Assert.Contains("rig factory role personal|factory", roleNotice.Detail, StringComparison.Ordinal);
 
         var planned = Assert.Single(actions, a => a.Action == "create");
         Assert.Equal("Universal", planned.Repo);

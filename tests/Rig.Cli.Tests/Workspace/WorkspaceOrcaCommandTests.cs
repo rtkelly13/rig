@@ -290,9 +290,37 @@ public sealed class WorkspaceOrcaCommandTests : IDisposable
             OrcaOs.MacOs,
             "workspace", "orca", "automations",
             "--dir", dir,
+            "--environment", "100.66.13.122",
+            "--role", "factory",
+            "--os", "linux",
             "--root", "/",
             "--json");
         Assert.Equal(0, rootSlashCode);
+
+        await File.WriteAllTextAsync(Path.Join(dir, "win-job.md"), """
+            ---
+            name: "Win Job"
+            role: personal
+            os: [windows]
+            provider: antigravity
+            schedule: "0 9 * * *"
+            repo: personal/rig
+            workspace_mode: existing
+            ---
+            Run Windows triage.
+            """, Token);
+        var (winRemoteCode, _, _) = await RunOnAsync(
+            OrcaOs.MacOs,
+            "workspace", "orca", "automations",
+            "--dir", dir,
+            "--environment", "win-box",
+            "--role", "personal",
+            "--os", "windows",
+            "--root", "C:/code/personal",
+            "--apply",
+            "--json");
+        Assert.Equal(0, winRemoteCode);
+        Assert.Contains(_proc.Requests, req => req.Argv.Contains("--environment") && req.Argv.Contains("win-box") && req.Argv.Contains("path:C:/code/personal/rig"));
 
         _ = WriteSampleAutomations(Path.Join(_root.Path, "rig", "config", "automations"));
         var (defaultDirCode, defaultDirOut, _) = await RunOnAsync(OrcaOs.MacOs, "workspace", "orca", "automations", "--json");

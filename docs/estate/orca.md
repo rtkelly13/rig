@@ -133,7 +133,7 @@ rig workspace orca automations --environment 100.66.13.122 --role factory --os l
 - **Role and OS filtering**: defaults to this machine's role from `rig.db`
   (`--role` overrides) and host OS (`--os` overrides). When the machine role is
   unset, role-scoped automations are skipped with a `manual` reminder to run
-  `rig factory role set personal|factory`.
+  `rig factory role personal|factory`.
 - **Non-destructive**: live automations not declared for the current machine
   are reported as `manual` (`unmanaged`) and are never deleted automatically.
 - **Included in daily sync**: `rig workspace orca sync` also reconciles
