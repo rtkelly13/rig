@@ -243,9 +243,18 @@ internal static class Program
                         : null,
                     pressure: OperatingSystem.IsMacOS() ? MacPressure : null).Build,
                 () => BotsHandler.Build(
-                    File.Exists(Path.Join(Environment.CurrentDirectory, "docs", "factory", "machines.md"))
-                        ? Path.Join(Environment.CurrentDirectory, "docs", "factory", "machines.md")
-                        : Path.Join(checkout, "docs", "factory", "machines.md"),
+                    new BotsHost(
+                        File.Exists(Path.Join(Environment.CurrentDirectory, "docs", "factory", "machines.md"))
+                            ? Path.Join(Environment.CurrentDirectory, "docs", "factory", "machines.md")
+                            : Path.Join(checkout, "docs", "factory", "machines.md"),
+                        File.Exists(Path.Join(Environment.CurrentDirectory, "config", "bots.json"))
+                            ? Path.Join(Environment.CurrentDirectory, "config", "bots.json")
+                            : layout.Config("bots.json"),
+                        Path.Join(AppData.Current(), "rig.db"),
+                        Path.Join(codeRoot, "rtkelly-labs", "estate-memory"),
+                        proc,
+                        TimeProvider.System,
+                        FindExecutable: ProgramPath.Find),
                     Console.Out,
                     Console.Error),
                 () => FlagsHandler.Build(new FlagStore(Path.Join(AppData.Current(), "rig.db")), Console.Out, Console.Error),

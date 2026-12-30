@@ -1,0 +1,49 @@
+{
+  "bots": [
+    {
+      "id": "shepherd",
+      "kind": "shepherd",
+      "zone": "public",
+      "enabled": false,
+      "scope": {
+        "domains": [
+          "pr-shepherd"
+        ],
+        "repos": [
+          "rtkelly-labs/*"
+        ]
+      },
+      "schedule": "*/15 * * * *",
+      "allowlisted_reviewer_bots": [
+        "coderabbitai",
+        "chatgpt-codex-connector"
+      ],
+      "effects": [
+        "ReadWatermark",
+        "AcquireLease",
+        "RenewLease",
+        "ReleaseLease",
+        "RunCollector",
+        "Classify",
+        "ProduceChange",
+        "VerifyEvidence",
+        "EmitFinding",
+        "ApplyLabel",
+        "PushPrBranch",
+        "ResolveThread"
+      ],
+      "thresholds": {
+        "not_useful_threshold": 0.10,
+        "min_verdicts_for_narrowing": 20,
+        "category_mute_threshold": 0.25,
+        "min_category_verdicts_for_muting": 4,
+        "max_verify_rounds": 2
+      },
+      "policy_file": "docs/factory/overnight.md",
+      "mounts": [],
+      "mcp_servers": [],
+      "max_concurrent_leases": 1,
+      "lease_ttl_minutes": 15
+    }
+  ]
+}
