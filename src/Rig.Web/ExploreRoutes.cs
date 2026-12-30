@@ -24,6 +24,7 @@ namespace Rig.Web;
 /// | <c>POST /api/ops/explore/sync</c> | <see cref="ExplorationSyncExchange"/> after merging a peer payload and exporting post-merge state |
 /// | <c>POST /api/ops/explore/sync/peer</c> | <see cref="ExplorationSyncState"/> after saving or clearing the configured sync peer |
 /// | <c>POST /api/ops/explore/sync/run</c> | <see cref="ExplorationSyncResult"/> after running an outbound sync against the configured peer |
+/// | <c>POST /api/ops/explore/discover</c> | <see cref="ExploreDiscoverAnswer"/> discovering candidate sources from explored URLs, a vault, or a blogroll URL |
 /// </remarks>
 internal static class ExploreRoutes
 {
@@ -36,13 +37,15 @@ internal static class ExploreRoutes
         ExplorationStore store,
         string catalogPath,
         ExplorationSyncClient syncClient,
-        TimeProvider? clock = null)
+        TimeProvider? clock = null,
+        ExplorationDiscovery? discovery = null)
     {
         ArgumentNullException.ThrowIfNull(routes);
         ArgumentNullException.ThrowIfNull(store);
         ArgumentException.ThrowIfNullOrEmpty(catalogPath);
         ArgumentNullException.ThrowIfNull(syncClient);
         var time = clock ?? TimeProvider.System;
+        var discoverer = discovery ?? new ExplorationDiscovery();
 
         routes.MapGet(Prefix, Handler(context => OpsJson.Run(() =>
         {
@@ -78,7 +81,8 @@ internal static class ExploreRoutes
                 Enabled: request.Enabled ?? true,
                 Topics: request.Topics,
                 Notes: request.Notes,
-                ResetDue: request.ResetDue ?? false));
+                ResetDue: request.ResetDue ?? false,
+                CreateOnly: request.CreateOnly ?? false));
             return OpsJson.Ok(context, ExploreSourceDto.From(saved, time.GetUtcNow()));
         })));
 
@@ -201,6 +205,94 @@ internal static class ExploreRoutes
             return OpsJson.Ok(context, result);
         })));
 
+        routes.MapPost($"{Prefix}/discover", Handler(context => OpsJson.Run(async () =>
+        {
+            var body = await OpsJson.BodyAsync(context).ConfigureAwait(false);
+            var request = OpsJson.Read<ExploreDiscoverRequest>(body);
+            var mode = request.Mode?.Trim().ToLowerInvariant() ?? string.Empty;
+            if (mode is not ("explored" or "vault" or "url"))
+            {
+                throw new OpsRequestException(StatusCodes.Status400BadRequest, "mode must be one of: explored, vault, url");
+            }
+
+            if (request.MinMentions is < 1)
+            {
+                throw new OpsRequestException(StatusCodes.Status400BadRequest, "min_mentions must be at least 1");
+            }
+
+            var limit = request.Limit ?? 20;
+            if (limit is < 1 or > 200)
+            {
+                throw new OpsRequestException(StatusCodes.Status400BadRequest, "limit must be between 1 and 200");
+            }
+
+            var maxPropose = request.MaxPropose ?? 5;
+            if (maxPropose is < 1 or > 100)
+            {
+                throw new OpsRequestException(StatusCodes.Status400BadRequest, "max_propose must be between 1 and 100");
+            }
+
+            var options = new ExplorationDiscoveryOptions(
+                MinMentions: request.MinMentions,
+                Limit: limit,
+                IncludePlatforms: request.IncludePlatforms ?? false);
+
+            DiscoveryResult discovered;
+            if (mode == "vault")
+            {
+                if (string.IsNullOrWhiteSpace(request.VaultPath))
+                {
+                    throw new OpsRequestException(StatusCodes.Status400BadRequest, "vault_path is required when mode is 'vault'");
+                }
+
+                if (!Directory.Exists(request.VaultPath))
+                {
+                    throw new OpsRequestException(StatusCodes.Status400BadRequest, $"Vault directory does not exist: {request.VaultPath}");
+                }
+
+                discovered = ExplorationDiscovery.DiscoverFromVault(request.VaultPath, store, options);
+            }
+            else if (mode == "url")
+            {
+                if (string.IsNullOrWhiteSpace(request.Url))
+                {
+                    throw new OpsRequestException(StatusCodes.Status400BadRequest, "url is required when mode is 'url'");
+                }
+
+                var rawUrl = request.Url.Trim();
+                _ = ExplorationVocabulary.NormalizeHttpUrl(rawUrl);
+                try
+                {
+                    discovered = await discoverer.DiscoverFromUrlAsync(rawUrl, store, options, context.RequestAborted).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (!context.RequestAborted.IsCancellationRequested)
+                {
+                    throw new OpsRequestException(StatusCodes.Status503ServiceUnavailable, "Timed out while fetching the discovery URL.");
+                }
+            }
+            else
+            {
+                discovered = ExplorationDiscovery.DiscoverFromExplored(store, options);
+            }
+
+            var candidates = request.ProbeFeeds == true
+                ? await discoverer.ProbeCandidatesAsync(discovered.Candidates, context.RequestAborted).ConfigureAwait(false)
+                : discovered.Candidates;
+
+            var proposedIds = request.Propose == true
+                ? ExplorationDiscovery.ProposeCandidates(store, candidates, maxPropose)
+                : [];
+
+            var stats = discovered.Stats with
+            {
+                CandidatesFound = candidates.Count,
+                FeedsDetected = candidates.Count(c => c.FeedDetected),
+                ProposedCount = proposedIds.Count,
+            };
+
+            return OpsJson.Ok(context, new ExploreDiscoverAnswer(candidates, proposedIds, stats));
+        })));
+
         routes.Map($"{Prefix}/{{**rest}}", Handler(context =>
             Task.FromResult(OpsJson.Error(StatusCodes.Status404NotFound, $"No explore endpoint at {context.Request.Path}"))));
     }
@@ -294,7 +386,8 @@ public sealed record ExploreSourceRequest(
     bool? Enabled = null,
     string? Topics = null,
     string? Notes = null,
-    bool? ResetDue = null);
+    bool? ResetDue = null,
+    bool? CreateOnly = null);
 
 /// <summary>Request payload for <c>POST /api/ops/explore/sources/toggle</c>.</summary>
 public sealed record ExploreToggleRequest(string Id, bool Enabled);
@@ -375,3 +468,23 @@ public sealed record ExploreSnapshotAnswer(
     IReadOnlyList<ExploredUrl> Urls,
     ExplorationStats Stats,
     ExplorationSyncState Sync);
+
+/// <summary>Request payload for <c>POST /api/ops/explore/discover</c>.</summary>
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1054", Justification = "JSON wire DTO carrying optional blogroll URL text.")]
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1056", Justification = "JSON wire DTO carrying optional blogroll URL text.")]
+public sealed record ExploreDiscoverRequest(
+    string Mode,
+    string? VaultPath = null,
+    string? Url = null,
+    int? MinMentions = null,
+    int? Limit = null,
+    bool? ProbeFeeds = null,
+    bool? Propose = null,
+    int? MaxPropose = null,
+    bool? IncludePlatforms = null);
+
+/// <summary>Response payload for <c>POST /api/ops/explore/discover</c>.</summary>
+public sealed record ExploreDiscoverAnswer(
+    IReadOnlyList<DiscoveryCandidate> Candidates,
+    IReadOnlyList<string> ProposedIds,
+    DiscoveryStats Stats);

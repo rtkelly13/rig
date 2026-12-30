@@ -214,6 +214,7 @@ export interface ExploreSourcePayload {
   topics?: string | null;
   notes?: string | null;
   reset_due?: boolean;
+  create_only?: boolean;
 }
 
 export interface ExploreSeedResult {
@@ -221,6 +222,52 @@ export interface ExploreSeedResult {
   skipped: number;
   total: number;
   added_ids: string[];
+}
+
+export type ExploreDiscoveryMode = 'explored' | 'vault' | 'url';
+
+export interface ExploreDiscoverRequest {
+  mode: ExploreDiscoveryMode;
+  vault_path?: string;
+  url?: string;
+  min_mentions?: number;
+  limit?: number;
+  probe_feeds?: boolean;
+  propose?: boolean;
+  max_propose?: number;
+  include_platforms?: boolean;
+}
+
+export interface ExploreDiscoveryCandidateView {
+  host: string;
+  display_name: string;
+  candidate_url: string;
+  kind: string;
+  mentions: number;
+  score: number;
+  topics: string[];
+  sample_notes: string[];
+  origin: string;
+  rationale: string;
+  feed_url: string | null;
+  feed_detected: boolean;
+  http_status: number | null;
+  suggested_id?: string | null;
+}
+
+export interface ExploreDiscoveryStatsView {
+  scanned_items: number;
+  candidates_found: number;
+  feeds_detected: number;
+  proposed_count: number;
+  excluded_existing: number;
+  excluded_noise: number;
+}
+
+export interface ExploreDiscoverResponseView {
+  candidates: ExploreDiscoveryCandidateView[];
+  proposed_ids: string[];
+  stats: ExploreDiscoveryStatsView;
 }
 
 export class OpsApiError extends Error {
@@ -299,6 +346,8 @@ export const opsApi = {
     post<ExploreSyncStateView>('/api/ops/explore/sync/peer', { peer_url: peerUrl }),
   runExploreSync: (peerUrl?: string | null) =>
     post<ExploreSyncResultView>('/api/ops/explore/sync/run', peerUrl ? { peer_url: peerUrl } : {}),
+  discoverExploreSources: (payload: ExploreDiscoverRequest) =>
+    post<ExploreDiscoverResponseView>('/api/ops/explore/discover', payload),
 };
 
 export interface TraceLinks {
