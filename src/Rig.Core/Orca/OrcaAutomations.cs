@@ -76,6 +76,7 @@ public sealed record OrcaAutomationSpec(
 /// <param name="MissedRunGraceMinutes">Missed-run grace window in minutes, or null when unset.</param>
 /// <param name="ReuseSession">Whether session reuse is enabled.</param>
 /// <param name="Prompt">Normalized prompt text.</param>
+/// <param name="Setup">Setup policy (<c>setupDecision</c>: <c>run</c>, <c>skip</c>, or <c>inherit</c>), or null when unset.</param>
 public sealed record OrcaAutomationLive(
     string Id,
     string Name,
@@ -89,7 +90,8 @@ public sealed record OrcaAutomationLive(
     int? PrecheckTimeout,
     int? MissedRunGraceMinutes,
     bool ReuseSession,
-    string Prompt);
+    string Prompt,
+    string? Setup = null);
 
 /// <summary>Loads and validates source-controlled Orca automation Markdown files from a directory.</summary>
 public static class OrcaAutomationsLoader
@@ -512,7 +514,8 @@ public static class OrcaAutomationsParser
             precheckTimeout,
             (int?)OrcaJson.Integer(json, "missedRunGraceMinutes"),
             OrcaJson.Bool(json, "reuseSession") ?? false,
-            OrcaAutomationsLoader.NormalizePrompt(OrcaJson.String(json, "prompt") ?? string.Empty));
+            OrcaAutomationsLoader.NormalizePrompt(OrcaJson.String(json, "prompt") ?? string.Empty),
+            OrcaJson.String(json, "setupDecision"));
     }
 }
 
@@ -773,6 +776,16 @@ public static class OrcaAutomationsSync
         if (modeDrifted || pathDrifted)
         {
             AppendWorkspaceArgs(editFlags, spec, wantPath);
+        }
+
+        if (spec.Setup is not null && !string.Equals(live.Setup ?? string.Empty, spec.Setup, StringComparison.Ordinal))
+        {
+            diffs.Add(new("setup", live.Setup ?? string.Empty, spec.Setup));
+            if (!modeDrifted && !pathDrifted)
+            {
+                editFlags.Add("--setup");
+                editFlags.Add(spec.Setup);
+            }
         }
 
         if (!string.Equals(live.Precheck ?? string.Empty, spec.Precheck ?? string.Empty, StringComparison.Ordinal))

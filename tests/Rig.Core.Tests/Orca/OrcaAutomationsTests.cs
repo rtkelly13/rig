@@ -222,6 +222,7 @@ public sealed class OrcaAutomationsTests : IDisposable
                     "timezone": "Europe/London",
                     "enabled": true,
                     "workspaceMode": "new_per_run",
+                    "setupDecision": "skip",
                     "runContext": {"path": "/code/personal/obsidian-vault"},
                     "precheck": {"command": "test -f ok", "timeoutSeconds": 60},
                     "missedRunGraceMinutes": 720,
@@ -243,6 +244,7 @@ public sealed class OrcaAutomationsTests : IDisposable
         Assert.NotNull(parsed);
         Assert.Equal(2, parsed.Count);
         Assert.Equal("new-per-run", parsed[0].WorkspaceMode);
+        Assert.Equal("skip", parsed[0].Setup);
         Assert.Equal("test -f ok", parsed[0].Precheck);
         Assert.Equal(60, parsed[0].PrecheckTimeout);
         Assert.Equal("Line 1\nLine 2", parsed[0].Prompt);
@@ -375,7 +377,7 @@ public sealed class OrcaAutomationsTests : IDisposable
 
         var fields = actions.Select(a => a.Field).ToHashSet(StringComparer.Ordinal);
         Assert.Equal(
-            ["enabled", "missed_run_grace_minutes", "path", "precheck", "prompt", "provider", "reuse_session", "schedule", "timezone", "workspace_mode"],
+            ["enabled", "missed_run_grace_minutes", "path", "precheck", "prompt", "provider", "reuse_session", "schedule", "setup", "timezone", "workspace_mode"],
             fields.Order(StringComparer.Ordinal));
         Assert.DoesNotContain("precheck_timeout", fields);
         Assert.All(actions, a => Assert.True(a.Applied));
@@ -397,9 +399,48 @@ public sealed class OrcaAutomationsTests : IDisposable
         Assert.Contains("new-per-run", editCall);
         Assert.Contains("--setup", editCall);
         Assert.Contains("run", editCall);
+        Assert.Equal(1, editCall.Count(arg => arg == "--setup"));
         var precheckIndex = editCall.ToList().IndexOf("--precheck");
         Assert.True(precheckIndex >= 0);
         Assert.Equal(string.Empty, editCall[precheckIndex + 1]);
+    }
+
+    [Fact]
+    public async Task Sync_reconciles_setup_policy_independently_of_workspace_or_path_drift()
+    {
+        var spec = OrcaAutomationsLoader.Parse(
+            SpecMarkdown("Setup Job", workspaceMode: "new-per-run", setup: "run"),
+            "setup.md");
+        const string LiveJson = """
+            {
+              "ok": true,
+              "result": {
+                "automations": [
+                  {
+                    "id": "auto-setup",
+                    "name": "Setup Job",
+                    "agentId": "antigravity",
+                    "rrule": "0 9 * * *",
+                    "timezone": "Europe/London",
+                    "enabled": true,
+                    "workspaceMode": "new_per_run",
+                    "setupDecision": "skip",
+                    "runContext": {"path": "/code/personal/rig"},
+                    "precheck": null,
+                    "reuseSession": false,
+                    "prompt": "Prompt for Setup Job."
+                  }
+                ]
+              }
+            }
+            """;
+
+        var cli = new FakeOrcaCli(args => args[1] == "list" ? LiveJson : """{"ok": true}""");
+        var actions = await OrcaAutomationsSync.SyncAsync([spec], "/code", MachineRole.Personal, "macos", apply: true, cli, Token);
+
+        var action = Assert.Single(actions);
+        Assert.Equal(("setup", "skip", "run", true), (action.Field, action.OldValue, action.NewValue, action.Applied));
+        Assert.Equal(["automations", "edit", "--id", "auto-setup", "--setup", "run", "--json"], cli.Calls[1]);
     }
 
     [Fact]
