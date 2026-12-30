@@ -131,16 +131,18 @@ internal sealed class PackagesCommand(WorkspaceHost host, IProc proc, HttpClient
 
     private string ConfigFile(string? config) => string.IsNullOrEmpty(config) ? host.ManagedProjectsFile : PathResolution.Resolve(config);
 
-    private static List<PackageBinding> Bindings(string configFile, string? project) =>
-        [.. PackageBindings.Load(configFile).Where(b => string.IsNullOrEmpty(project) || string.Equals(b.Project, project, StringComparison.OrdinalIgnoreCase))];
+    private string? OverlayFile(string? config) => string.IsNullOrEmpty(config) ? host.ManagedProjectsOverlayFile : null;
+
+    private List<PackageBinding> Bindings(string? config, string? project) =>
+        [.. PackageBindings.Load(ConfigFile(config), OverlayFile(config)).Where(b => string.IsNullOrEmpty(project) || string.Equals(b.Project, project, StringComparison.OrdinalIgnoreCase))];
 
     private LivePackageFetcher Fetcher() => new(http, new GhApi(proc), proc);
 
     private async Task<int> StatusAsync(string? config, string? project, bool json, CancellationToken cancellationToken)
     {
-        var bindings = Bindings(ConfigFile(config), project);
+        var bindings = Bindings(config, project);
         var estate = PathResolution.Resolve(host.PersonalDir);
-        var scopes = EstateScopes.Load(host.ScopesFile);
+        var scopes = host.Scopes();
         var fetcher = Fetcher();
         var records = new List<PackageTrackingRecord>(bindings.Count);
         foreach (var binding in bindings)
@@ -192,7 +194,7 @@ internal sealed class PackagesCommand(WorkspaceHost host, IProc proc, HttpClient
 
     private async Task<int> AuditAsync(string? config, string? project, bool trust, bool json, bool strict, CancellationToken cancellationToken)
     {
-        var bindings = Bindings(ConfigFile(config), project);
+        var bindings = Bindings(config, project);
         var findings = await PackageAudit.AuditAsync(bindings, Fetcher(), time.GetUtcNow(), trust, cancellationToken).ConfigureAwait(false);
         var exit = strict && findings.Any(f => f.Status == CheckStatus.Fail) ? 1 : 0;
         if (json)
@@ -239,8 +241,9 @@ internal sealed class PackagesCommand(WorkspaceHost host, IProc proc, HttpClient
     private async Task<int> DashboardAsync(string? root, string? config, string? project, bool json, CancellationToken cancellationToken)
     {
         var configFile = ConfigFile(config);
-        var bindings = Bindings(configFile, project);
-        var groups = ManagedProjects.Load(configFile)
+        var overlayFile = OverlayFile(config);
+        var bindings = Bindings(config, project);
+        var groups = ManagedProjects.Load(configFile, overlayFile)
             .Where(spec => !string.IsNullOrEmpty(spec.OrcaGroup))
             .GroupBy(spec => spec.Name, StringComparer.Ordinal)
             .ToDictionary(g => g.Key, g => g.First().OrcaGroup!, StringComparer.Ordinal);

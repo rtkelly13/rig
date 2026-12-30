@@ -54,20 +54,50 @@ public sealed record OrcaPolicy(
     IReadOnlyDictionary<string, RepoPolicy> Repos)
 {
     /// <summary>The policy file's path under a rig checkout.</summary>
-    public static readonly string RelativePath = System.IO.Path.Join("config", "orca.json");
+    public static readonly string RelativePath = System.IO.Path.Join("config", FileName);
 
     /// <summary>A policy that declares nothing.</summary>
     public static readonly OrcaPolicy Empty = new(new Dictionary<string, string>(), null, null, null, new Dictionary<string, RepoPolicy>());
 
     private static readonly string[] Visibilities = ["show", "hide", "inherit"];
 
-    /// <summary>Reads the policy file at <paramref name="path"/>.</summary>
-    /// <exception cref="InvalidDataException">The file is malformed.</exception>
-    public static OrcaPolicy Load(string path) => Parse(File.ReadAllText(path), path);
+    /// <summary>The policy file's name.</summary>
+    public const string FileName = "orca.json";
+
+    /// <summary>
+    /// Reads the policy file at <paramref name="path"/>. When <paramref name="overlayPath"/> exists, each repo it
+    /// declares replaces the one of that name; how agents launch is not a machine's to change, so it may declare nothing else.
+    /// </summary>
+    /// <exception cref="InvalidDataException">A file is malformed, or the overlay declares more than <c>repos</c>.</exception>
+    public static OrcaPolicy Load(string path, string? overlayPath = null)
+    {
+        var policy = Parse(File.ReadAllText(path), path);
+        return policy with { Repos = Layer(policy.Repos, OverlayRepos(overlayPath)) };
+    }
 
     /// <summary>Decodes a policy document.</summary>
     /// <exception cref="InvalidDataException">It is malformed: not JSON, a field of the wrong type, or an unknown mode.</exception>
     public static OrcaPolicy Parse(string text, string source = "agent policy") => OrcaJson.Run(source, () => Decode(text, source));
+
+    /// <summary>The repos the overlay's policy file at <paramref name="path"/> declares, none when there is no such file.</summary>
+    /// <exception cref="InvalidDataException">The file is unreadable or malformed, or declares more than <c>repos</c>.</exception>
+    public static IReadOnlyDictionary<string, RepoPolicy> OverlayRepos(string? path)
+    {
+        if (path is null || JsonFile.ReadIfPresent(path) is not { } text)
+        {
+            return Empty.Repos;
+        }
+
+        var stray = OrcaJson.Run(path, () => OrcaJson.Object(text, path)).Select(field => field.Key).FirstOrDefault(key => key is not ("repos" or "$schema"));
+        return stray is null
+            ? Parse(text, path).Repos
+            : throw new InvalidDataException($"{path}: {JsonProblem.Child("$", stray)}: an overlay may only declare repos");
+    }
+
+    private static SortedDictionary<string, RepoPolicy> Layer(IReadOnlyDictionary<string, RepoPolicy> declared, IReadOnlyDictionary<string, RepoPolicy> overlay) =>
+        new SortedDictionary<string, RepoPolicy>(
+            declared.ExceptBy(overlay.Keys, repo => repo.Key, StringComparer.Ordinal).Concat(overlay).ToDictionary(StringComparer.Ordinal),
+            StringComparer.Ordinal);
 
     private static OrcaPolicy Decode(string text, string source)
     {

@@ -33,7 +33,21 @@ remote's name, not the folder's), else `<org>/<folder>` for a clone in an org fo
 beside `personal/`, else the bare folder name. Profiles and `repo_overrides` still match
 on the last segment, so bare names keep working.
 
-Read it through `policy_config.load_policy_config()`; never re-parse the file.
+Read it through `RepoPolicies.Load(path, overlayPath)`; never re-parse the file.
+
+### Private config overlay (`config_dir` / `RIG_CONFIG_DIR`)
+
+Rig is public, so the policies for private repositories belong in the folder that `config_dir` in
+`~/.rig/machine.json` or `RIG_CONFIG_DIR` names. [Machine config](../estate/machine.md) covers the folder and
+its other files. When `repo_policies.json` exists there, rig merges it over `config/repo_policies.json`:
+
+- `defaults` and `repo_overrides`: declared fields in the overlay replace the base field; omitted fields inherit.
+- `profiles`: new profiles append; a profile with an existing name unions its `repos` and overrides declared fields.
+  A repo the overlay lists in a profile leaves every other profile, so the overlay decides which one it follows.
+- `owner_profiles` and `language_presets`: overlay keys add to or replace base keys.
+- `github_apps`: same-slug apps merge accounts and union `disallow_repos`.
+
+A malformed overlay file stops the command rather than dropping rules.
 
 ### `gitignore_entries`
 
@@ -69,6 +83,11 @@ together with the default branch from `expected_base_branch`:
 
 A key left out takes the value shown. `allow_auto_merge` is not drift on a private repo:
 GitHub ignores it there on Free plans.
+
+### `merge_queue`
+
+`true` lands the repo's pull requests through GitHub's merge queue; absent or `false` means no queue. It is
+one switch for two rules: see [rulesets.md](rulesets.md#merge-queue).
 
 ### `labels`
 

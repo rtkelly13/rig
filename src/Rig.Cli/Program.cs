@@ -1,12 +1,14 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using Rig.Cli.Agent;
+using Rig.Cli.Bots;
 using Rig.Cli.Browser;
 using Rig.Cli.C4;
 using Rig.Cli.Chrome;
 using Rig.Cli.Desktop;
 using Rig.Cli.Devenv;
 using Rig.Cli.Estate;
+using Rig.Cli.Exploration;
 using Rig.Cli.Factory;
 using Rig.Cli.Flags;
 using Rig.Cli.Forwarding;
@@ -33,6 +35,7 @@ using Rig.Core.Browser;
 using Rig.Core.Chrome.Extension;
 using Rig.Core.Devenv;
 using Rig.Core.Estate;
+using Rig.Core.Exploration;
 using Rig.Core.Flags;
 using Rig.Core.Jobs;
 using Rig.Core.Layout;
@@ -93,7 +96,9 @@ internal static class Program
                 layout.ScopesFile,
                 home,
                 ManagedProjects.RegistryFile(checkout, Environment.CurrentDirectory),
-                AgentHost.ConfigUnder(Environment.GetEnvironmentVariable("WORKSPACE_HOME"), home)),
+                AgentHost.ConfigUnder(Environment.GetEnvironmentVariable("WORKSPACE_HOME"), home),
+                Path.Join(AppData.Current(), "rig.db"),
+                layout.ConfigOverlay),
             proc,
             TimeProvider.System,
             Console.Out,
@@ -107,6 +112,7 @@ internal static class Program
         using var downloads = new HttpClient { Timeout = TimeSpan.FromSeconds(120) };
         using var clickhouseHttp = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
         using var otlp = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+        using var exploreSyncHttp = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
         // The Vercel API, read by `repo-governance vercel-gating` and `vercel-projects`; the token is resolved on first use.
         using var vercelHttp = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
         // The factory GitHub App. Redirects are off so the app JWT is not sent on to another host.
@@ -214,17 +220,17 @@ internal static class Program
                     (exportTree ? exportWindowsTree : OperatingSystem.IsWindowsVersionAtLeast(8, 1)) ? new ChromeTabsDriver(
                             () => OperatingSystem.IsWindowsVersionAtLeast(8, 1) ? WindowsChrome.Open() : throw new PlatformNotSupportedException("Inspection never opens a native driver."),
                             new GhApi(proc),
-                            () => ChromeTabsDriver.LoadOwners(ManagedProjects.RegistryFile(checkout, Environment.CurrentDirectory)))
+                            () => ChromeTabsDriver.LoadOwners(ManagedProjects.RegistryFile(checkout, Environment.CurrentDirectory), layout.Overlay(ManagedProjects.FileName)))
                         : (exportTree ? exportMacTree : OperatingSystem.IsMacOS()) ? new ChromeTabsDriver(
 #pragma warning disable CA1416 // The macOS composition is exported for inspection on any host; inspection never opens it.
                             () => OperatingSystem.IsMacOS() || exportMacTree ? MacOSChrome.Open(home) : throw new PlatformNotSupportedException("Inspection never opens a native driver."),
 #pragma warning restore CA1416
                             new GhApi(proc),
-                            () => ChromeTabsDriver.LoadOwners(ManagedProjects.RegistryFile(checkout, Environment.CurrentDirectory)))
+                            () => ChromeTabsDriver.LoadOwners(ManagedProjects.RegistryFile(checkout, Environment.CurrentDirectory), layout.Overlay(ManagedProjects.FileName)))
                         : linux ? new ChromeTabsDriver(
                             () => OperatingSystem.IsLinux() ? LinuxChrome.Open(Environment.GetEnvironmentVariable, home) : throw new PlatformNotSupportedException("Inspection never opens a native driver."),
                             new GhApi(proc),
-                            () => ChromeTabsDriver.LoadOwners(ManagedProjects.RegistryFile(checkout, Environment.CurrentDirectory)))
+                            () => ChromeTabsDriver.LoadOwners(ManagedProjects.RegistryFile(checkout, Environment.CurrentDirectory), layout.Overlay(ManagedProjects.FileName)))
                         : null,
                     exportTree ? exportWindowsTree : OperatingSystem.IsWindowsVersionAtLeast(8, 1),
                     extension: linux
@@ -236,7 +242,27 @@ internal static class Program
                             Console.Out).Build
                         : null,
                     pressure: OperatingSystem.IsMacOS() ? MacPressure : null).Build,
+                () => BotsHandler.Build(
+                    File.Exists(Path.Join(Environment.CurrentDirectory, "docs", "factory", "machines.md"))
+                        ? Path.Join(Environment.CurrentDirectory, "docs", "factory", "machines.md")
+                        : Path.Join(checkout, "docs", "factory", "machines.md"),
+                    Console.Out,
+                    Console.Error),
                 () => FlagsHandler.Build(new FlagStore(Path.Join(AppData.Current(), "rig.db")), Console.Out, Console.Error),
+                () => ExploreHandler.Build(
+                    new ExploreHost(
+                        Path.Join(AppData.Current(), "rig.db"),
+                        layout.Config("exploration-sources.json"),
+                        () =>
+                        {
+                            var vaultRoot = VaultPath.Resolve(Environment.GetEnvironmentVariable, home, layout.Personal);
+                            var index = VaultUrlIndex.Read(vaultRoot);
+                            return new ExplorationVaultContext(index.SavedUrls, index.StarredUrls);
+                        },
+                        TimeProvider.System,
+                        exploreSyncHttp),
+                    Console.Out,
+                    Console.Error),
                 () => Rig.Cli.Memory.MemoryHandler.Build(
                     new Rig.Cli.Memory.MemoryHost(
                         OperatingSystem.IsMacOS() ? new Rig.Core.Memory.MacMemoryProbe() : new Rig.Core.Memory.PortableMemoryProbe(),
@@ -306,7 +332,7 @@ internal static class Program
                         FeedPath: tabFeedPath);
                     return TriageHandler.Build(
                         new TriageHost(Path.Join(AppData.Current(), "rig.db"), Path.Join(triageDir, "queue.md"), registry, tabHost),
-                        new QueueGitHub(github),
+                        new QueueGitHub(github, () => layout.Overlay(ManagedProjects.FileName)),
                         Console.Out,
                         Console.Error);
                 },
@@ -420,7 +446,8 @@ internal static class Program
                         layout.ScopesFile,
                         AgentHost.ConfigUnder(Environment.GetEnvironmentVariable("WORKSPACE_HOME"), home),
                         Environment.GetEnvironmentVariable("LOCALAPPDATA"),
-                        ManagedProjects.RegistryFile(checkout, Environment.CurrentDirectory)),
+                        ManagedProjects.RegistryFile(checkout, Environment.CurrentDirectory),
+                        layout.ConfigOverlay),
                     OrcaHost.Current,
                     proc,
                     new GhApi(proc),
@@ -433,14 +460,15 @@ internal static class Program
                         new WrapupFollower(AppData.Current(), detached, SelfArgv()),
                         new SystemWrapupClock(TimeProvider.System),
                         WrapupStamps.NewAskId)).Build,
-                new GovernanceCommand(new GovernanceHost(codeRoot, Environment.CurrentDirectory, checkout), proc, TimeProvider.System, Console.Out, vercel: vercel).Build,
+                new GovernanceCommand(new GovernanceHost(codeRoot, Environment.CurrentDirectory, checkout, layout.ConfigOverlay), proc, TimeProvider.System, Console.Out, vercel: vercel).Build,
                 new WebCommand(
                     new WebPlaces(
                         checkout,
                         ManagedProjects.RegistryFile(checkout, Environment.CurrentDirectory),
                         Environment.CurrentDirectory,
                         Path.Join(AppData.Current(), "rig.db"),
-                        codeRoot),
+                        codeRoot,
+                        layout.ConfigOverlay),
                     OpenBrowser,
                     Console.Out,
                     Console.Error,
@@ -575,8 +603,6 @@ internal static class Program
                 Launchd.AgentsDirUnder(home))
             : OperatingSystem.IsLinux() ? new SystemdJobsAgent(proc, SystemdJobsAgent.UnitsDir(Environment.GetEnvironmentVariable("XDG_CONFIG_HOME"), home)) : null;
 
-    private static readonly string[] AgentInheritedVariables = ["PATH", "LOCALAPPDATA", "XDG_DATA_HOME"];
-
     // The agent starts the runtime's rig at a path that never changes: on macOS the signed launch folder, so one
     // Accessibility grant outlives installs; on Linux `current`. The runtime copy sits outside the code tree, so CODE_ROOT
     // is passed explicitly, and launchd's PATH is too bare for git, gh and uv, so the installer's PATH goes with it. The
@@ -586,16 +612,7 @@ internal static class Program
         var appData = AppData.Current();
         var runtime = Path.Join(appData, JobsSite.RuntimeFolder);
         var copy = OperatingSystem.IsMacOS() ? Rig.Core.Runtime.RuntimeManager.LaunchFolder(runtime) : Rig.Core.Runtime.RuntimeManager.CurrentLink(runtime);
-        KeyValuePair<string, string>[] fixedVariables =
-        [
-            new("CODE_ROOT", codeRoot),
-            new("HOME", home),
-            new(JobsSite.TraceHomeVariable, Path.Join(appData, "traces")),
-        ];
-        var inherited = AgentInheritedVariables
-            .Select(name => new KeyValuePair<string, string>(name, Environment.GetEnvironmentVariable(name) ?? string.Empty))
-            .Where(variable => variable.Value.Length > 0);
-        var environment = new Dictionary<string, string>([.. fixedVariables, .. inherited], StringComparer.Ordinal);
+        var environment = JobsAgentSpec.EnvironmentFor(codeRoot, home, Path.Join(appData, "traces"), Environment.GetEnvironmentVariable);
 
         return new JobsAgentSpec(Path.Join(copy, JobsSite.PublishFolder, "rig"), copy, JobState.JobsDir(appData), environment);
     }

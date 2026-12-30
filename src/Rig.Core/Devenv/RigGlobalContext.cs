@@ -20,6 +20,33 @@ public enum ManagedRulesAction
 /// <param name="Action">Whether it is new, changed, or the same.</param>
 public sealed record ManagedRulesMerge(string Content, ManagedRulesAction Action);
 
+/// <summary>Sync status of one managed agent context or estate-rules file.</summary>
+public enum ContextSyncState
+{
+    /// <summary>The file exists and its managed block matches the current template for the machine role.</summary>
+    UpToDate,
+
+    /// <summary>The file exists, but the managed block is stale, missing markers, or rendered for another role.</summary>
+    OutOfSync,
+
+    /// <summary>The assistant or estate folder is present, but the managed file has not been created yet.</summary>
+    Missing,
+
+    /// <summary>Neither the assistant binary nor its managed file (or estate folder) is present on this machine.</summary>
+    NotInstalled,
+
+    /// <summary>The file exists, but could not be read due to an I/O or permission error.</summary>
+    ReadError,
+}
+
+/// <summary>Result of checking one agent context or estate-rules file against the current managed block.</summary>
+/// <param name="Label">Human-readable row label (for example <c>AGY Context</c>).</param>
+/// <param name="Path">Resolved file path checked.</param>
+/// <param name="State">Whether the file is up to date, out of sync, missing, not installed, or unreadable.</param>
+/// <param name="FixCommand">Exact <c>rig devenv</c> command that brings this file back into sync.</param>
+/// <param name="Error">Error detail when <paramref name="State"/> is <see cref="ContextSyncState.ReadError"/>; otherwise null.</param>
+public sealed record ContextSyncCheck(string Label, string Path, ContextSyncState State, string FixCommand, string? Error = null);
+
 /// <summary>
 /// Canonical definitions and merging logic for global rig context injected across agent harnesses.
 /// Uses deterministic HTML comment markers so multiple external tools and human editors can interact
@@ -120,6 +147,108 @@ public static class RigGlobalContext
         }
 
         return new ManagedRulesMerge(merged, merged == existing ? ManagedRulesAction.Unchanged : ManagedRulesAction.Updated);
+    }
+
+    private static readonly string[] ClaudeBinaries = ["claude", "grok"];
+    private static readonly string[] AgyBinaries = ["agy"];
+    private static readonly string[] CodexBinaries = ["codex"];
+    private static readonly string[] OpencodeBinaries = ["opencode"];
+
+    /// <summary>
+    /// Checks every known AI assistant global context file and optional estate <c>AGENTS.md</c> for drift against the
+    /// current managed blocks for <paramref name="role"/> without writing anything.
+    /// </summary>
+    /// <param name="home">The home folder containing assistant config directories.</param>
+    /// <param name="findProgram">Finds an assistant executable on PATH, or returns null when absent.</param>
+    /// <param name="personalRoot">Optional estate <c>personal/</c> folder containing <c>AGENTS.md</c>.</param>
+    /// <param name="role">Effective machine role used to render the expected managed block.</param>
+    /// <param name="readFile">Reads a file's text (defaults to <see cref="File.ReadAllText(string)"/>).</param>
+    public static IReadOnlyList<ContextSyncCheck> CheckTargets(
+        string home,
+        Func<string, string?> findProgram,
+        string? personalRoot = null,
+        MachineRole role = MachineRole.Unset,
+        Func<string, string>? readFile = null)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(home);
+        ArgumentNullException.ThrowIfNull(findProgram);
+        var reader = readFile ?? File.ReadAllText;
+
+        var checks = new List<ContextSyncCheck>
+        {
+            CheckGlobalFile("Claude/Grok Context", ClaudeRules.FilePath(home), ClaudeRules.Header, ClaudeBinaries, "rig devenv claude", findProgram, role, reader),
+            CheckGlobalFile("AGY Context", AgyRules.FilePath(home), header: null, AgyBinaries, "rig devenv agy", findProgram, role, reader),
+            CheckGlobalFile("Codex Context", CodexPath(home), HeaderFor("rig devenv codex"), CodexBinaries, "rig devenv codex", findProgram, role, reader),
+            CheckGlobalFile("OpenCode Context", OpencodePath(home), HeaderFor("rig devenv opencode"), OpencodeBinaries, "rig devenv opencode", findProgram, role, reader),
+        };
+
+        if (!string.IsNullOrWhiteSpace(personalRoot))
+        {
+            checks.Add(CheckEstateRules(personalRoot, role, reader));
+        }
+
+        return checks;
+    }
+
+    private static ContextSyncCheck CheckEstateRules(string personalRoot, MachineRole role, Func<string, string> readFile)
+    {
+        var estatePath = Path.Join(personalRoot, "AGENTS.md");
+        if (!File.Exists(estatePath))
+        {
+            var missingState = Directory.Exists(personalRoot) ? ContextSyncState.Missing : ContextSyncState.NotInstalled;
+            return new ContextSyncCheck("Estate Rules", estatePath, missingState, "rig devenv estate-rules");
+        }
+
+        var (content, readError) = TryReadLf(estatePath, readFile);
+        if (content is null)
+        {
+            return new ContextSyncCheck("Estate Rules", estatePath, ContextSyncState.ReadError, "rig devenv estate-rules", readError);
+        }
+
+        var state = EstateRules.Merge(content, role).Action == EstateRulesAction.Unchanged
+            ? ContextSyncState.UpToDate
+            : ContextSyncState.OutOfSync;
+        return new ContextSyncCheck("Estate Rules", estatePath, state, "rig devenv estate-rules");
+    }
+
+    private static ContextSyncCheck CheckGlobalFile(
+        string label,
+        string path,
+        string? header,
+        string[] binaries,
+        string fixCommand,
+        Func<string, string?> findProgram,
+        MachineRole role,
+        Func<string, string> readFile)
+    {
+        if (File.Exists(path))
+        {
+            var (content, readError) = TryReadLf(path, readFile);
+            if (content is null)
+            {
+                return new ContextSyncCheck(label, path, ContextSyncState.ReadError, fixCommand, readError);
+            }
+
+            var state = Merge(content, header, role).Action == ManagedRulesAction.Unchanged
+                ? ContextSyncState.UpToDate
+                : ContextSyncState.OutOfSync;
+            return new ContextSyncCheck(label, path, state, fixCommand);
+        }
+
+        var installed = Array.Exists(binaries, binary => findProgram(binary) is not null);
+        return new ContextSyncCheck(label, path, installed ? ContextSyncState.Missing : ContextSyncState.NotInstalled, fixCommand);
+    }
+
+    private static (string? Content, string? Error) TryReadLf(string path, Func<string, string> readFile)
+    {
+        try
+        {
+            return (readFile(path).ReplaceLineEndings("\n"), null);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return (null, ex.Message);
+        }
     }
 
     /// <summary>

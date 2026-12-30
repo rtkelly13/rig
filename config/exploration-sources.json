@@ -1,0 +1,112 @@
+{
+  "sources": [
+    {
+      "id": "hacker-news",
+      "name": "Hacker News",
+      "url": "https://news.ycombinator.com/",
+      "kind": "feed",
+      "cadence": "daily",
+      "timezone": "Europe/London",
+      "priority": "high",
+      "max_items": 15,
+      "topics": "engineering,ai,systems",
+      "notes": "Front-page engineering, systems, and AI links."
+    },
+    {
+      "id": "lobsters",
+      "name": "Lobsters",
+      "url": "https://lobste.rs/",
+      "kind": "feed",
+      "cadence": "daily",
+      "timezone": "Europe/London",
+      "priority": "high",
+      "max_items": 15,
+      "topics": "systems,compilers,dotnet,linux",
+      "notes": "Computing-focused link aggregator."
+    },
+    {
+      "id": "orca-releases",
+      "name": "Orca Releases",
+      "url": "https://github.com/stablyai/orca/releases",
+      "kind": "releases",
+      "cadence": "daily",
+      "timezone": "Europe/London",
+      "priority": "high",
+      "max_items": 5,
+      "topics": "orca,agents",
+      "notes": "Orca desktop and CLI release notes."
+    },
+    {
+      "id": "open-artifacts-releases",
+      "name": "Open Artifacts Releases",
+      "url": "https://github.com/openartifactsai/open-artifacts/releases",
+      "kind": "releases",
+      "cadence": "daily",
+      "timezone": "Europe/London",
+      "priority": "high",
+      "max_items": 5,
+      "topics": "open-artifacts,agents",
+      "notes": "Open Artifacts release notes."
+    },
+    {
+      "id": "beads-releases",
+      "name": "Beads Releases",
+      "url": "https://github.com/gastownhall/beads/releases",
+      "kind": "releases",
+      "cadence": "weekly",
+      "timezone": "Europe/London",
+      "priority": "normal",
+      "max_items": 5,
+      "topics": "beads,dolt,factory",
+      "notes": "Beads issue tracker and Dolt factory releases."
+    },
+    {
+      "id": "gh-aw-releases",
+      "name": "GitHub Agentic Workflows Releases",
+      "url": "https://github.com/githubnext/gh-aw/releases",
+      "kind": "releases",
+      "cadence": "weekly",
+      "timezone": "Europe/London",
+      "priority": "normal",
+      "max_items": 5,
+      "topics": "gh-aw,github-actions,factory",
+      "notes": "GitHub Next agentic workflow releases."
+    },
+    {
+      "id": "dotnet-blog",
+      "name": ".NET Blog",
+      "url": "https://devblogs.microsoft.com/dotnet/",
+      "kind": "blog",
+      "cadence": "weekly",
+      "timezone": "Europe/London",
+      "priority": "normal",
+      "max_items": 10,
+      "topics": "dotnet,csharp,aot",
+      "notes": "Official Microsoft .NET runtime, C#, and NativeAOT engineering posts."
+    },
+    {
+      "id": "anthropic-engineering",
+      "name": "Anthropic Engineering",
+      "url": "https://www.anthropic.com/engineering",
+      "kind": "blog",
+      "cadence": "weekly",
+      "timezone": "Europe/London",
+      "priority": "high",
+      "max_items": 10,
+      "topics": "agents,evals,claude",
+      "notes": "Anthropic engineering articles on agent design, harness patterns, and evals."
+    },
+    {
+      "id": "cloudflare-blog",
+      "name": "Cloudflare Blog",
+      "url": "https://blog.cloudflare.com/",
+      "kind": "blog",
+      "cadence": "weekly",
+      "timezone": "Europe/London",
+      "priority": "normal",
+      "max_items": 10,
+      "topics": "edge,wasm,workers",
+      "notes": "Cloudflare engineering posts on Workers, Wasm, networking, and edge systems."
+    }
+  ]
+}

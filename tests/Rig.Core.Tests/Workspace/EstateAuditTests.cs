@@ -284,4 +284,18 @@ public sealed class EstateAuditTests : IDisposable
         Assert.True(File.Exists(Path.Join(target, "precious.txt")));
         Assert.True(Path.Exists(link));
     }
+
+    [Fact]
+    public async Task A_clone_whose_name_differs_only_in_case_is_the_declared_project()
+    {
+        _ = Clone("personal/rig", "git@github.com:rtkelly13/rig.git");
+        _ = Clone("personal/old", "git@github.com:rtkelly13/old.git");
+
+        var audit = await RunAsync(Spec("Rig"), Spec("Old", enabled: false));
+
+        Assert.Empty(audit.UnmanagedItems);
+        Assert.Empty(audit.MissingManagedRepos);
+        Assert.Equal(["rig"], Names(audit.ManagedRepos));
+        Assert.Equal(["old"], Names(audit.RetainedArchives));
+    }
 }

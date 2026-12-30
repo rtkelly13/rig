@@ -77,9 +77,8 @@ internal sealed class OrcaLayoutCommand(EstateHost host, OrcaHost orca, IProc pr
         })]).ToJsonString(JsonOutputOptions.IndentedUnicode);
 
     /// <summary>Whether a GitHub owner is one of the estate's: a personal owner or an org.</summary>
-    internal static Func<string, bool> EstateOwners(string scopesFile)
+    internal static Func<string, bool> EstateOwners(EstateScopes scopes)
     {
-        var scopes = EstateScopes.Load(scopesFile);
         var owners = scopes.Owners.Concat(scopes.Orgs).ToHashSet(StringComparer.OrdinalIgnoreCase);
         return owners.Contains;
     }
@@ -94,7 +93,9 @@ internal sealed class OrcaLayoutCommand(EstateHost host, OrcaHost orca, IProc pr
         Func<string, bool> isEstateOwner;
         try
         {
-            var declared = OrcaLayout.LoadDeclared(string.IsNullOrEmpty(args.Config) ? host.ManagedProjectsFile : PathResolution.Resolve(host.ExpandHome(args.Config)));
+            var declared = string.IsNullOrEmpty(args.Config)
+                ? OrcaLayout.LoadDeclared(host.ManagedProjectsFile, host.ManagedProjectsOverlayFile)
+                : OrcaLayout.LoadDeclared(PathResolution.Resolve(host.ExpandHome(args.Config)));
             IReadOnlySet<string>? only = args.Repos.Length > 0 ? args.Repos.ToHashSet(StringComparer.Ordinal) : null;
             if (only is not null && only.Except(declared.Select(d => d.Name), StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList() is { Count: > 0 } unknown)
             {
@@ -102,7 +103,7 @@ internal sealed class OrcaLayoutCommand(EstateHost host, OrcaHost orca, IProc pr
                 return 2;
             }
 
-            isEstateOwner = EstateOwners(host.ScopesFile);
+            isEstateOwner = EstateOwners(host.Scopes());
             var skipped = MachineConfig.SkipRepos(host.MachineConfigFile);
             var runtime = OrcaRuntime.FromMetadata(orca.Locations.RuntimeMetadata(estateDir), orca.Exchange);
             var archived = await ArchivedAsync(declared, await LayoutSnapshot.ReadAsync(runtime, cancellationToken).ConfigureAwait(false), isEstateOwner, cancellationToken).ConfigureAwait(false);

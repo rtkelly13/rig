@@ -131,6 +131,91 @@ public static class RigDatabase
                 value TEXT NOT NULL
             );
             """),
+        new(9, "009_exploration", """
+            CREATE TABLE IF NOT EXISTS exploration_sources (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                url TEXT NOT NULL UNIQUE,
+                kind TEXT NOT NULL,
+                cadence TEXT NOT NULL,
+                schedule_cron TEXT,
+                timezone TEXT NOT NULL DEFAULT 'Europe/London',
+                priority TEXT NOT NULL DEFAULT 'normal',
+                max_items INTEGER NOT NULL DEFAULT 10,
+                enabled INTEGER NOT NULL DEFAULT 1,
+                topics TEXT NOT NULL DEFAULT '',
+                notes TEXT NOT NULL DEFAULT '',
+                last_checked_at TEXT,
+                next_check_at TEXT,
+                updated_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_exploration_sources_due ON exploration_sources(enabled, next_check_at);
+            CREATE TABLE IF NOT EXISTS explored_urls (
+                normalized_url TEXT PRIMARY KEY,
+                raw_url TEXT NOT NULL,
+                host TEXT NOT NULL,
+                source_id TEXT,
+                recheck_policy TEXT NOT NULL DEFAULT 'once',
+                next_check_at TEXT,
+                first_seen_at TEXT NOT NULL,
+                last_seen_at TEXT NOT NULL,
+                visit_count INTEGER NOT NULL DEFAULT 1,
+                etag TEXT,
+                content_hash TEXT,
+                verdict TEXT,
+                note_path TEXT,
+                reason TEXT
+            );
+            CREATE INDEX IF NOT EXISTS idx_explored_urls_due ON explored_urls(recheck_policy, next_check_at);
+            CREATE INDEX IF NOT EXISTS idx_explored_urls_host ON explored_urls(host);
+            """),
+        new(10, "010_exploration_sync", """
+            CREATE TABLE exploration_sources_new (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                url TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                cadence TEXT NOT NULL,
+                schedule_cron TEXT,
+                timezone TEXT NOT NULL DEFAULT 'Europe/London',
+                priority TEXT NOT NULL DEFAULT 'normal',
+                max_items INTEGER NOT NULL DEFAULT 10,
+                enabled INTEGER NOT NULL DEFAULT 1,
+                topics TEXT NOT NULL DEFAULT '',
+                notes TEXT NOT NULL DEFAULT '',
+                last_checked_at TEXT,
+                next_check_at TEXT,
+                updated_at TEXT NOT NULL,
+                deleted_at TEXT
+            );
+            INSERT INTO exploration_sources_new (
+                id, name, url, kind, cadence, schedule_cron, timezone, priority, max_items,
+                enabled, topics, notes, last_checked_at, next_check_at, updated_at, deleted_at
+            )
+            SELECT
+                id, name, url, kind, cadence, schedule_cron, timezone, priority, max_items,
+                enabled, topics, notes, last_checked_at, next_check_at, updated_at, NULL
+            FROM exploration_sources;
+            DROP TABLE exploration_sources;
+            ALTER TABLE exploration_sources_new RENAME TO exploration_sources;
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_exploration_sources_active_url
+                ON exploration_sources(url) WHERE deleted_at IS NULL;
+            CREATE INDEX IF NOT EXISTS idx_exploration_sources_due
+                ON exploration_sources(enabled, next_check_at);
+            ALTER TABLE explored_urls ADD COLUMN updated_at TEXT;
+            UPDATE explored_urls SET updated_at = COALESCE(last_seen_at, first_seen_at) WHERE updated_at IS NULL;
+            CREATE TABLE IF NOT EXISTS exploration_sync_state (
+                key TEXT PRIMARY KEY,
+                peer_url TEXT NOT NULL,
+                last_synced_at TEXT,
+                last_status TEXT,
+                last_error TEXT,
+                updated_at TEXT NOT NULL
+            );
+            """),
+        new(11, "011_exploration_machine_url", """
+            ALTER TABLE exploration_sources ADD COLUMN machine_url TEXT;
+            """),
     ];
 
     /// <summary>The highest migration this code knows; the schema version a fully migrated database holds.</summary>

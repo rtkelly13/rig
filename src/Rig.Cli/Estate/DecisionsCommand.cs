@@ -46,7 +46,7 @@ internal sealed class DecisionsCommand(EstateHost host, Git git, IGitHubApi gith
     internal IReadOnlyList<string> DefaultRoots()
     {
         var personal = PathResolution.Resolve(host.PersonalDir);
-        var others = EstateScopes.Load(host.ScopesFile).OrgDirs(personal)
+        var others = host.Scopes().OrgDirs(personal)
             .Concat(MachineConfig.WorkDirs(host.MachineConfigFile, Path.GetDirectoryName(personal) ?? personal, host.Home));
         return [personal, .. others.Where(Directory.Exists)];
     }

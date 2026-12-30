@@ -123,6 +123,155 @@ export interface RunStarted {
   pid: number;
 }
 
+export interface ExploreSourceView {
+  id: string;
+  name: string;
+  url: string;
+  machine_url: string | null;
+  kind: string;
+  cadence: string;
+  schedule_cron: string | null;
+  timezone: string;
+  priority: string;
+  max_items: number;
+  enabled: boolean;
+  is_due: boolean;
+  topics: string;
+  notes: string;
+  last_checked_at: string | null;
+  next_check_at: string | null;
+  updated_at: string;
+}
+
+export interface ExploredUrlView {
+  normalized_url: string;
+  raw_url: string;
+  host: string;
+  source_id: string | null;
+  recheck_policy: string;
+  next_check_at: string | null;
+  first_seen_at: string;
+  last_seen_at: string;
+  visit_count: number;
+  etag: string | null;
+  content_hash: string | null;
+  verdict: string | null;
+  note_path: string | null;
+  reason: string | null;
+  updated_at?: string | null;
+}
+
+export interface ExploreSyncStateView {
+  peer_url: string | null;
+  last_synced_at: string | null;
+  last_status: string | null;
+  last_error: string | null;
+}
+
+export interface ExploreSyncMergeStatsView {
+  sources_added: number;
+  sources_updated: number;
+  sources_tombstoned: number;
+  urls_added: number;
+  urls_updated: number;
+}
+
+export interface ExploreSyncResultView {
+  peer_url: string;
+  status: string;
+  synced_at: string;
+  local_stats: ExploreSyncMergeStatsView;
+  remote_stats: ExploreSyncMergeStatsView | null;
+  error: string | null;
+}
+
+export interface ExploreStatsView {
+  active_sources: number;
+  due_sources: number;
+  disabled_sources: number;
+  tracked_urls: number;
+  due_urls: number;
+  next_scheduled_check: string | null;
+}
+
+export interface ExploreSnapshotView {
+  sources: ExploreSourceView[];
+  urls: ExploredUrlView[];
+  stats: ExploreStatsView;
+  sync: ExploreSyncStateView;
+}
+
+export interface ExploreSourcePayload {
+  id?: string | null;
+  name: string;
+  url: string;
+  machine_url?: string | null;
+  kind: string;
+  cadence: string;
+  schedule_cron?: string | null;
+  timezone?: string | null;
+  priority?: string | null;
+  max_items?: number | null;
+  enabled?: boolean;
+  topics?: string | null;
+  notes?: string | null;
+  reset_due?: boolean;
+  create_only?: boolean;
+}
+
+export interface ExploreSeedResult {
+  added: number;
+  skipped: number;
+  total: number;
+  added_ids: string[];
+}
+
+export type ExploreDiscoveryMode = 'explored' | 'vault' | 'url';
+
+export interface ExploreDiscoverRequest {
+  mode: ExploreDiscoveryMode;
+  vault_path?: string;
+  url?: string;
+  min_mentions?: number;
+  limit?: number;
+  probe_feeds?: boolean;
+  propose?: boolean;
+  max_propose?: number;
+  include_platforms?: boolean;
+}
+
+export interface ExploreDiscoveryCandidateView {
+  host: string;
+  display_name: string;
+  candidate_url: string;
+  kind: string;
+  mentions: number;
+  score: number;
+  topics: string[];
+  sample_notes: string[];
+  origin: string;
+  rationale: string;
+  feed_url: string | null;
+  feed_detected: boolean;
+  http_status: number | null;
+  suggested_id?: string | null;
+}
+
+export interface ExploreDiscoveryStatsView {
+  scanned_items: number;
+  candidates_found: number;
+  feeds_detected: number;
+  proposed_count: number;
+  excluded_existing: number;
+  excluded_noise: number;
+}
+
+export interface ExploreDiscoverResponseView {
+  candidates: ExploreDiscoveryCandidateView[];
+  proposed_ids: string[];
+  stats: ExploreDiscoveryStatsView;
+}
+
 export class OpsApiError extends Error {
   constructor(
     readonly status: number,
@@ -178,6 +327,29 @@ export const opsApi = {
   trim: (refresh: boolean) =>
     get<TrimScan>(`/api/ops/estate/trim${query({ refresh: refresh ? 'true' : undefined })}`),
   applyTrim: (paths: string[]) => post<TrimResult[]>('/api/ops/estate/trim/apply', { paths }),
+  explore: (params?: { q?: string; policy?: string; enabled?: string }) =>
+    get<ExploreSnapshotView>(`/api/ops/explore${query(params ?? {})}`),
+  saveExploreSource: (payload: ExploreSourcePayload) =>
+    post<ExploreSourceView>('/api/ops/explore/sources', payload),
+  toggleExploreSource: (id: string, enabled: boolean) =>
+    post<ExploreSourceView>('/api/ops/explore/sources/toggle', { id, enabled }),
+  resetExploreSourceDue: (id: string) =>
+    post<ExploreSourceView>('/api/ops/explore/sources/reset-due', { id }),
+  deleteExploreSource: (id: string) =>
+    post<{ id: string; deleted: boolean }>('/api/ops/explore/sources/delete', { id }),
+  seedExploreSources: () => post<ExploreSeedResult>('/api/ops/explore/sources/seed', {}),
+  updateExploreUrlPolicy: (payload: {
+    normalized_url: string;
+    recheck_policy?: string;
+    verdict?: string;
+    reason?: string;
+  }) => post<ExploredUrlView>('/api/ops/explore/urls/policy', payload),
+  saveExploreSyncPeer: (peerUrl: string | null) =>
+    post<ExploreSyncStateView>('/api/ops/explore/sync/peer', { peer_url: peerUrl }),
+  runExploreSync: (peerUrl?: string | null) =>
+    post<ExploreSyncResultView>('/api/ops/explore/sync/run', peerUrl ? { peer_url: peerUrl } : {}),
+  discoverExploreSources: (payload: ExploreDiscoverRequest) =>
+    post<ExploreDiscoverResponseView>('/api/ops/explore/discover', payload),
 };
 
 export interface TraceLinks {

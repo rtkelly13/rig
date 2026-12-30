@@ -2,7 +2,7 @@ import { useMemo, useSyncExternalStore } from 'react';
 
 export type QueueView = 'inbox' | 'pulls' | 'issues' | 'waiting' | 'snoozed' | 'done' | 'history';
 export type OpsPage =
-  'ops' | 'ops-jobs' | 'ops-runs' | 'ops-telemetry' | 'ops-decisions' | 'ops-trim';
+  'ops' | 'ops-jobs' | 'ops-runs' | 'ops-telemetry' | 'ops-decisions' | 'ops-trim' | 'ops-explore';
 export type Page =
   | QueueView
   | OpsPage
@@ -18,6 +18,7 @@ const OPS_PAGES: Record<string, OpsPage> = {
   telemetry: 'ops-telemetry',
   decisions: 'ops-decisions',
   trim: 'ops-trim',
+  explore: 'ops-explore',
 };
 export const OPS_TITLES: Record<OpsPage, string> = {
   ops: 'Attention',
@@ -26,6 +27,7 @@ export const OPS_TITLES: Record<OpsPage, string> = {
   'ops-telemetry': 'Telemetry',
   'ops-decisions': 'Decisions',
   'ops-trim': 'Trim',
+  'ops-explore': 'Explore',
 };
 export function isOpsPage(page: Page): page is OpsPage {
   return page in OPS_TITLES;

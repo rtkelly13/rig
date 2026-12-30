@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Rig.Core.Config;
 using Rig.Core.Orca;
 using Rig.Core.Text;
 using Rig.Core.Worktrees;
@@ -200,50 +201,57 @@ public static class OrcaLayout
     };
 
     /// <summary>
-    /// The enabled GitHub projects in <paramref name="config"/>, then those in the <c>archived-projects.json</c> beside it,
-    /// so a clone or registration left behind by a retired project is still reported.
+    /// The enabled GitHub projects in <paramref name="config"/> (and optional <paramref name="overlayConfig"/>), then
+    /// those in the <c>archived-projects.json</c> beside each, so a clone or registration left behind by a retired
+    /// project is still reported. An overlay entry with the same name replaces the base entry.
     /// </summary>
     /// <exception cref="IOException">The file cannot be read.</exception>
     /// <exception cref="InvalidDataException">A file is malformed.</exception>
-    public static IReadOnlyList<DeclaredProject> LoadDeclared(string config)
+    public static IReadOnlyList<DeclaredProject> LoadDeclared(string config, string? overlayConfig = null)
     {
         ArgumentNullException.ThrowIfNull(config);
-        var declared = new List<DeclaredProject>();
-        foreach (var entry in Projects(config))
-        {
-            var name = Text(entry, "name", config);
-            var repo = Text(entry, "repo", config);
-            var enabled = JsonShape.Field(entry, "enabled") is { } flag
-                ? JsonShape.AsBool(flag) ?? throw new InvalidDataException($"{config}: {name}.enabled: expected a boolean")
-                : true;
-            var orca = JsonShape.Field(entry, "orca");
-            string? group = orca is null
-                ? null
-                : (JsonShape.AsObject(orca) ?? throw new InvalidDataException($"{config}: {name}.orca: expected an object")) is var placement
-                    && JsonShape.Field(placement, "group") is { } raw
-                        ? Text(placement, "group", config, raw).Trim('/')
-                        : string.Empty;
-            if (enabled && RepoSlug.FromRemote(repo) is { } slug)
-            {
-                declared.Add(new(name, repo, slug.FullName, group));
-            }
-        }
+        var overlay = OverlayRegistry.Read(overlayConfig);
+        var active = overlay.OverActive(ReadActive(config), Name, entry => ReadActive(entry.Json, entry.File));
+        var archived = overlay.OverRetired(ReadArchived(config), Name, entry => ReadArchived(entry.Json, entry.File));
+        return [.. active.Concat(archived).Select(entry => entry.Project).OfType<DeclaredProject>()];
+    }
 
+    private static string Name((string Name, DeclaredProject? Project) entry) => entry.Name;
+
+    // Every entry by name; one that is disabled or not on GitHub declares no project, but still stands for its name.
+    private static IReadOnlyList<(string Name, DeclaredProject? Project)> ReadActive(string config) =>
+        [.. Projects(config).Select(entry => ReadActive(entry, config))];
+
+    private static (string Name, DeclaredProject? Project) ReadActive(JsonObject entry, string config)
+    {
+        var name = Text(entry, "name", config);
+        var repo = Text(entry, "repo", config);
+        var enabled = JsonShape.Field(entry, "enabled") is { } flag
+            ? JsonShape.AsBool(flag) ?? throw new InvalidDataException($"{config}: {name}.enabled: expected a boolean")
+            : true;
+        var orca = JsonShape.Field(entry, "orca");
+        string? group = orca is null
+            ? null
+            : (JsonShape.AsObject(orca) ?? throw new InvalidDataException($"{config}: {name}.orca: expected an object")) is var placement
+                && JsonShape.Field(placement, "group") is { } raw
+                    ? Text(placement, "group", config, raw).Trim('/')
+                    : string.Empty;
+        return (name, enabled && RepoSlug.FromRemote(repo) is { } slug ? new(name, repo, slug.FullName, group) : null);
+    }
+
+    private static IReadOnlyList<(string Name, DeclaredProject? Project)> ReadArchived(string config)
+    {
         var archive = Path.Join(Path.GetDirectoryName(config), ArchivedProjectsFile);
-        if (File.Exists(archive))
-        {
-            foreach (var entry in Projects(archive))
-            {
-                var repo = Text(entry, "repo", archive);
-                var name = Text(entry, "name", archive);
-                if (RepoSlug.FromRemote(repo) is { } slug)
-                {
-                    declared.Add(new(name, repo, slug.FullName, null, Archived: true));
-                }
-            }
-        }
+        return File.Exists(archive)
+            ? [.. Projects(archive).Select(entry => ReadArchived(entry, archive))]
+            : [];
+    }
 
-        return declared;
+    private static (string Name, DeclaredProject? Project) ReadArchived(JsonObject entry, string archive)
+    {
+        var repo = Text(entry, "repo", archive);
+        var name = Text(entry, "name", archive);
+        return (name, RepoSlug.FromRemote(repo) is { } slug ? new(name, repo, slug.FullName, null, Archived: true) : null);
     }
 
     /// <summary>Where a declared project's clone belongs: its top group's folder, then its repo name.</summary>

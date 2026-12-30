@@ -6,7 +6,6 @@ using System.Text.RegularExpressions;
 using Rig.Cli.Rendering;
 using Rig.Core.Estate;
 using Rig.Core.Processes;
-using Rig.Core.Roots;
 using Rig.Core.Text;
 using Rig.Core.Workspace;
 using Rig.Core.Wrapups;
@@ -311,7 +310,7 @@ internal sealed partial class WrapupCommand(EstateHost host, Git git, IProc proc
         }
 
         var now = time.GetUtcNow();
-        var personalDirs = EstateScopes.Load(host.ScopesFile).RepoParentDirs(host.PersonalDir);
+        var personalDirs = host.Scopes().RepoParentDirs(host.PersonalDir);
         var workDirs = MachineConfig.WorkDirs(host.MachineConfigFile, host.CodeRoot, host.Home);
         var placed = Wrapup.Select(snapshot, target, personalDirs, workDirs, host.Home, host.WorkingDirectory);
         var rows = await Wrapup.PlanAsync(

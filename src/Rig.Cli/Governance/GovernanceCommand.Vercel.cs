@@ -53,7 +53,7 @@ internal sealed partial class GovernanceCommand
 
     private async Task<int> VercelProjectsAsync(CancellationToken cancellationToken)
     {
-        var teamId = TeamId(RepoPolicies.Load(host.PolicyFile).VercelGating(string.Empty));
+        var teamId = TeamId(RepoPolicies.Load(host.PolicyFile, host.PolicyOverlayFile).VercelGating(string.Empty));
         if (teamId.Length == 0)
         {
             await output.WriteLineAsync(NoTeam, cancellationToken).ConfigureAwait(false);
@@ -64,7 +64,7 @@ internal sealed partial class GovernanceCommand
         try
         {
             var registry = ManagedProjects.RegistryFile(host.Checkout, host.Cwd);
-            var (claims, repos) = (VercelProjects.LoadClaims(registry), VercelProjects.LoadRepoSlugs(registry));
+            var (claims, repos) = (VercelProjects.LoadClaims(registry, host.ManagedProjectsOverlayFile), VercelProjects.LoadRepoSlugs(registry, host.ManagedProjectsOverlayFile));
             var gating = new VercelGating(VercelApi, new Git(proc, host.CodeRoot));
             var owned = await VercelProjects.GatherAsync(gating, gitHub ?? new GhApi(proc), teamId, claims, repos, cancellationToken).ConfigureAwait(false);
             findings = VercelProjects.PlanFindings(owned, claims, repos);
@@ -107,7 +107,7 @@ internal sealed partial class GovernanceCommand
             onlyRepo = targets.Count > 0 ? Path.GetFileName(Path.TrimEndingDirectorySeparator(targets[0])) : null;
         }
 
-        var rules = RepoPolicies.Load(host.PolicyFile).VercelGating(onlyRepo ?? string.Empty);
+        var rules = RepoPolicies.Load(host.PolicyFile, host.PolicyOverlayFile).VercelGating(onlyRepo ?? string.Empty);
         var teamId = TeamId(rules);
         if (teamId.Length == 0)
         {

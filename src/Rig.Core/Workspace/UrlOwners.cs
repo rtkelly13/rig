@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Rig.Core.Config;
 using Rig.Core.Text;
 
 namespace Rig.Core.Workspace;
@@ -112,17 +113,17 @@ public sealed partial class UrlOwners(IReadOnlyList<PortClaim> ports, IReadOnlyL
         return best;
     }
 
-    /// <summary>Both declarations in <paramref name="path"/>; a malformed one throws <see cref="InvalidDataException"/>.</summary>
-    public static UrlOwners Load(string path) => new(LoadPortClaims(path), LoadVercelClaims(path));
+    /// <summary>Both declarations in <paramref name="path"/> (and optional <paramref name="overlayPath"/>); a malformed one throws <see cref="InvalidDataException"/>.</summary>
+    public static UrlOwners Load(string path, string? overlayPath = null) => new(LoadPortClaims(path, overlayPath), LoadVercelClaims(path, overlayPath));
 
     /// <summary>
     /// Every enabled project's port range. The ranges are governance: each lies inside 1024-65535 with start &lt;= end,
     /// belongs to a GitHub repo and overlaps no other; anything else throws <see cref="InvalidDataException"/>.
     /// </summary>
-    public static IReadOnlyList<PortClaim> LoadPortClaims(string path)
+    public static IReadOnlyList<PortClaim> LoadPortClaims(string path, string? overlayPath = null)
     {
         List<PortClaim> claims = [];
-        foreach (var project in Projects(path))
+        foreach (var project in AllProjects(path, overlayPath))
         {
             var name = Text(project, "name");
             if (!Enabled(project, name) || project["ports"] is not { } node)
@@ -154,11 +155,11 @@ public sealed partial class UrlOwners(IReadOnlyList<PortClaim> ports, IReadOnlyL
     /// Every project's declared Vercel names. Names are lowercase Vercel names and none is declared twice; anything else
     /// throws <see cref="InvalidDataException"/>.
     /// </summary>
-    public static IReadOnlyList<VercelClaim> LoadVercelClaims(string path)
+    public static IReadOnlyList<VercelClaim> LoadVercelClaims(string path, string? overlayPath = null)
     {
         Dictionary<string, string> owners = new(StringComparer.Ordinal);
         List<VercelClaim> claims = [];
-        foreach (var project in Projects(path))
+        foreach (var project in AllProjects(path, overlayPath))
         {
             var name = Text(project, "name");
             if (project["vercel"] is not { } node)
@@ -195,6 +196,9 @@ public sealed partial class UrlOwners(IReadOnlyList<PortClaim> ports, IReadOnlyL
 
         return claims;
     }
+
+    private static IReadOnlyList<JsonObject> AllProjects(string path, string? overlayPath) =>
+        OverlayRegistry.Read(overlayPath).OverActive([.. Projects(path)], project => Text(project, "name"), entry => entry.Json);
 
     private static IEnumerable<JsonObject> Projects(string path)
     {

@@ -474,6 +474,16 @@
       "orca": {
         "group": "rtkelly-labs"
       }
+    },
+    {
+      "name": "estate-memory",
+      "repo": "git@github.com:rtkelly-labs/estate-memory.git",
+      "description": "Private Beads database for software-factory state. Issue history syncs as Dolt on refs/dolt/data.",
+      "domain": "Software Factory",
+      "stack": "Beads / Dolt",
+      "orca": {
+        "group": "rtkelly-labs"
+      }
     }
   ]
 }

@@ -22,7 +22,8 @@ one-liner. Measured on this estate at first run: **539 commits on no remote** an
 The code root is whichever folder holds `personal/` and the org folders; `~/code` is only the
 default. `Rig.Core.Roots.CodeRoot` resolves it in this order: `CODE_ROOT`; the nearest ancestor
 with an `AGENTS.md` beside `personal/`; the folder two above the rig checkout, since rig is
-cloned at `<root>/personal/rig` (Omarchy machines use `~/Work/personal/rig`, giving `~/Work`);
+cloned at `<root>/personal/rig` (Omarchy machines use `~/Work/personal/rig`, giving `~/Work`), or the
+same root for a worktree at `<root>/personal/.worktrees/rig/<name>`;
 then `~/code`. An installed runtime copy uses the checkout it was installed from.
 
 `Rig.Core.Layout.EstateLayout` resolves this once per process, together with the rig checkout rig reads
@@ -54,6 +55,9 @@ convention (`Rig.Core.Roots.EstateScopes`):
 What the machine is lives in this machine's `rig.db` role row. `~/.rig/machine.json` is the
 fallback, and it is where the factory GitHub App is named. See [Machine config](machine.md).
 `temp/.rig/` is the other `.rig` folder: disposable notes about one worktree.
+
+Factory working state is the private Beads database `rtkelly-labs/estate-memory`. See
+[Beads](beads.md).
 
 ## The commands
 

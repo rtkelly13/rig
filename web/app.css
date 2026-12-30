@@ -23,7 +23,8 @@
   font-display: swap;
 }
 :root {
-  --app-header: 40px;
+  --app-header: 64px;
+  --app-sidebar: 216px;
 }
 body.studio-body {
   font-family: var(--ds-font-body);
@@ -70,6 +71,64 @@ button:disabled {
 .skip-link:focus {
   top: 12px;
 }
+.app-masthead {
+  height: var(--app-header);
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 110;
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid var(--ds-border-default);
+  background: var(--ds-surface-base);
+}
+.app-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: var(--app-sidebar);
+  flex-shrink: 0;
+  padding-left: 24px;
+  font: 700 24px var(--ds-font-display);
+  text-decoration: none;
+}
+.brand-mark {
+  display: grid;
+  place-content: center;
+  position: relative;
+  width: 32px;
+  height: 32px;
+  background: var(--ds-accent-primary);
+  color: var(--ds-text-inverse);
+  font: 700 23px var(--ds-font-mono);
+}
+.brand-mark span {
+  position: absolute;
+  right: 2px;
+  bottom: 1px;
+  font-size: 15px;
+}
+.app-breadcrumb {
+  display: flex;
+  gap: 14px;
+  font-size: 13px;
+  color: var(--ds-text-secondary);
+  text-transform: capitalize;
+}
+.app-breadcrumb > span {
+  color: var(--ds-text-muted);
+}
+.app-header-end {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 22px;
+  padding-right: 28px;
+}
+.app-header-end [data-slot='badge'] {
+  font-size: 10px;
+  font-weight: 500;
+  padding: 3px 7px;
+}
 .text-button {
   display: inline-flex;
   align-items: center;
@@ -83,220 +142,109 @@ button:disabled {
 .text-button:hover {
   color: var(--ds-accent-primary);
 }
-/* The shell is one quiet bar with one control in it; the page has the rest of the window. */
-.app-bar {
+.app-sidebar {
   position: fixed;
-  inset: 0 0 auto;
-  z-index: 110;
-  height: var(--app-header);
+  inset: var(--app-header) auto 0 0;
+  width: var(--app-sidebar);
+  padding: 24px 12px;
   display: flex;
-  align-items: stretch;
-  justify-content: space-between;
-  border-bottom: 1px solid var(--ds-border-default);
+  flex-direction: column;
+  border-right: 1px solid var(--ds-border-default);
   background: var(--ds-surface-base);
+  overflow-y: auto;
 }
-.menu-trigger {
+.workspace-label {
   display: flex;
   align-items: center;
-  gap: 12px;
-  min-width: 0;
-  padding: 0 16px;
-  border: 0;
-  background: transparent;
-  color: var(--ds-text-secondary);
-  font-size: 13px;
-  white-space: nowrap;
+  gap: 10px;
+  margin: 0 8px 24px;
+  font-size: 12px;
+  font-weight: 600;
 }
-.menu-trigger svg {
-  flex-shrink: 0;
+.workspace-label small {
+  display: block;
+  color: var(--ds-text-muted);
+  font-weight: 400;
+  font-size: 10px;
+  margin-top: 4px;
 }
-.menu-trigger strong {
-  color: var(--ds-text-primary);
-  font: 700 16px var(--ds-font-display);
-}
-.menu-trigger > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.menu-trigger:hover,
-.menu-trigger[aria-expanded='true'] {
-  background: var(--ds-surface-raised);
-  color: var(--ds-text-primary);
-}
-/* It fills the bar's corner, so its focus ring is drawn inside it. */
-.menu-trigger:focus-visible,
-.rig-menu nav a:focus-visible {
-  outline-offset: calc(var(--ds-focus-width) * -1);
-}
-.menu-trigger kbd,
-.menu-close {
-  flex-shrink: 0;
-  padding: 2px 6px;
+.workspace-avatar {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
   border: 1px solid var(--ds-border-default);
-  background: transparent;
-  color: var(--ds-text-secondary);
-  font: 500 11px var(--ds-font-body);
+  background: var(--ds-surface-raised);
+  font: 500 11px var(--ds-font-mono);
 }
-.app-preview {
-  align-self: center;
-  margin-right: 16px;
-  color: var(--ds-intent-warning);
-  font-size: 13px;
+.nav-section-label {
+  margin: 26px 12px 8px;
+  color: var(--ds-text-muted);
+  font-size: 10px;
   font-weight: 600;
 }
-.rig-menu {
-  margin: 8px auto auto 8px;
-  width: min(640px, calc(100vw - 16px));
-  max-width: none;
-  max-height: calc(100dvh - 16px);
-  padding: 0;
-  overflow: auto;
-  overscroll-behavior: contain;
-  border: 2px solid var(--ds-border-strong);
-  background: var(--ds-surface-base);
-  color: var(--ds-text-primary);
-  box-shadow: var(--ds-elev-md) var(--ds-shadow-color);
+.nav-section-label:first-child {
+  margin-top: 0;
 }
-.rig-menu:focus-visible {
-  outline: none;
-}
-.rig-menu::backdrop {
-  background: var(--ds-surface-overlay);
-}
-.menu-search {
-  position: sticky;
-  top: 0;
-  z-index: 1;
+.app-sidebar nav > a {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 12px;
-  height: 56px;
-  padding: 0 16px;
-  border-bottom: 1px solid var(--ds-border-default);
-  background: var(--ds-surface-base);
+  gap: 10px;
+  padding: 11px 12px;
+  margin: 2px 0;
   color: var(--ds-text-secondary);
-}
-/* The field is the row: the row's rule turns accent for focus. */
-.menu-search:has(input:focus-visible) {
-  border-bottom-color: var(--ds-accent-primary);
-  box-shadow: inset 0 -1px 0 var(--ds-accent-primary);
-}
-.menu-search input {
-  flex: 1;
-  min-width: 0;
-  height: 100%;
-  border: 0;
-  outline: 0;
-  background: transparent;
-  color: var(--ds-text-primary);
-  font: 400 16px var(--ds-font-body);
-}
-.menu-search input::placeholder {
-  color: var(--ds-text-muted);
-  opacity: 1;
-}
-.rig-menu nav {
-  columns: 2;
-  column-gap: 0;
-  padding: 8px 0;
-}
-.rig-menu nav[data-searching] {
-  columns: 1;
-}
-.rig-menu section {
-  break-inside: avoid;
-  padding-bottom: 8px;
-}
-.rig-menu h2 {
-  margin: 0;
-  padding: 8px 16px 4px;
-  color: var(--ds-text-muted);
-  font: 600 12px var(--ds-font-body);
-}
-.rig-menu nav a {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  min-height: 36px;
-  padding: 0 16px 0 12px;
-  border-left: 4px solid transparent;
-  color: var(--ds-text-secondary);
-  font-size: 14px;
   text-decoration: none;
-}
-.rig-menu nav a svg {
-  flex-shrink: 0;
-}
-.rig-menu nav a span {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.rig-menu nav a small {
-  margin-left: auto;
   font-size: 12px;
-  font-variant-numeric: tabular-nums;
+  border-left: 2px solid transparent;
 }
-.rig-menu nav a:hover,
-.rig-menu nav a:focus-visible,
-.rig-menu nav a[data-first] {
+.app-sidebar nav > a:hover {
   background: var(--ds-surface-raised);
   color: var(--ds-text-primary);
 }
-.rig-menu nav a[aria-current] {
-  border-left-color: var(--ds-accent-primary);
+.app-sidebar nav > a[aria-current] {
   color: var(--ds-accent-primary);
-  font-weight: 600;
+  background: color-mix(in srgb, var(--ds-accent-primary) 8%, transparent);
+  border-left-color: var(--ds-accent-primary);
 }
-.menu-status {
-  margin: 0;
-  padding: 0 16px;
-  color: var(--ds-text-secondary);
+.app-sidebar nav > a svg {
+  width: 16px;
+  height: 16px;
+  opacity: 0.8;
 }
-.menu-status:not(:empty) {
-  padding-bottom: 24px;
+.app-sidebar nav small {
+  margin-left: auto;
+  font: 11px var(--ds-font-mono);
+  opacity: 0.8;
 }
-.menu-footer {
+.nav-group-label {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: 0 16px;
-  border-top: 1px solid var(--ds-border-default);
-  color: var(--ds-text-secondary);
+  gap: 10px;
+  margin: 20px 12px 5px;
+  font-weight: 600;
   font-size: 12px;
 }
-.menu-footer button {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 44px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  font: inherit;
+.nav-group-label svg {
+  width: 16px;
 }
-.menu-footer button:hover {
-  color: var(--ds-accent-primary);
+.sidebar-footer {
+  margin: auto 12px 0;
+  padding-top: 32px;
+  font-size: 11px;
+  color: var(--ds-text-secondary);
 }
-@media (max-width: 680px) {
-  .rig-menu nav {
-    columns: 1;
-  }
-  .menu-trigger kbd {
-    display: none;
-  }
-}
-@media (pointer: coarse) {
-  .rig-menu nav a,
-  .menu-close {
-    min-height: 44px;
-  }
+.sidebar-footer small {
+  display: block;
+  padding: 8px 0 0 14px;
+  color: var(--ds-text-muted);
+  font-size: 10px;
 }
 .app-content {
   position: fixed;
   top: var(--app-header);
   bottom: 0;
-  left: 0;
+  left: var(--app-sidebar);
   right: 0;
   overflow-y: auto;
   outline: 0;
@@ -1046,14 +994,12 @@ button:disabled {
   position: fixed;
   top: var(--app-header);
   bottom: 0;
-  left: 0;
+  left: var(--app-sidebar);
   right: 0;
 }
-/* A long status message scrolls the studio's bar; aligned to the end, it pushed the controls off the left edge. */
 #legacy-workspace .studio-header {
   height: 54px;
-  justify-content: flex-start;
-  overflow-x: auto;
+  justify-content: flex-end;
 }
 #legacy-workspace .view-container {
   height: calc(100% - 54px);
@@ -1070,6 +1016,9 @@ button:disabled {
   }
 }
 @media (max-width: 1150px) {
+  :root {
+    --app-sidebar: 180px;
+  }
   .page-heading {
     padding-left: 24px;
     padding-right: 24px;
@@ -1102,6 +1051,38 @@ button:disabled {
   }
 }
 @media (max-width: 900px) {
+  :root {
+    --app-sidebar: 64px;
+  }
+  .app-brand {
+    padding-left: 16px;
+  }
+  .app-brand > span:last-child,
+  .workspace-label,
+  .nav-section-label,
+  .nav-group-label,
+  .app-sidebar nav a > span,
+  .app-sidebar nav a > small,
+  .sidebar-footer {
+    display: none;
+  }
+  .app-sidebar {
+    padding: 16px 6px;
+  }
+  .app-sidebar nav a {
+    justify-content: center;
+    padding: 14px 10px;
+  }
+  .app-sidebar nav a svg {
+    width: 18px;
+    height: 18px;
+  }
+  .app-sidebar nav a[aria-current] {
+    border-left-width: 2px;
+  }
+  .app-breadcrumb {
+    margin-left: 18px;
+  }
   .reference-intro > span {
     display: none;
   }
@@ -1121,6 +1102,63 @@ button:disabled {
   }
 }
 @media (max-width: 680px) {
+  :root {
+    --app-header: 56px;
+    --app-sidebar: 0px;
+  }
+  .app-brand {
+    width: auto;
+    gap: 8px;
+    padding-left: 16px;
+  }
+  .app-brand > span:last-child {
+    display: block;
+    font-size: 20px;
+  }
+  .brand-mark {
+    width: 27px;
+    height: 27px;
+    font-size: 19px;
+  }
+  .app-breadcrumb {
+    display: none;
+  }
+  .app-sidebar {
+    position: fixed;
+    inset: auto 0 0;
+    height: 53px;
+    width: 100%;
+    padding: 0 4px;
+    border-right: 0;
+    border-top: 1px solid var(--ds-border-default);
+    z-index: 120;
+  }
+  .app-sidebar nav {
+    display: flex;
+    justify-content: space-around;
+  }
+  .app-sidebar nav a {
+    flex: 1;
+    margin: 0;
+    padding: 15px 8px;
+    border-left: 0;
+    border-top: 2px solid transparent;
+  }
+  .app-sidebar nav a[aria-current] {
+    border-left: 0;
+    border-top-color: var(--ds-accent-primary);
+  }
+  .app-header-end {
+    gap: 12px;
+    padding-right: 16px;
+  }
+  .theme-toggle {
+    font-size: 10px;
+  }
+  .app-content,
+  #legacy-workspace {
+    bottom: 53px;
+  }
   .page-heading {
     padding: 23px 18px 19px;
     gap: 12px;
@@ -1273,6 +1311,18 @@ button:disabled {
   margin-top: 5px;
   margin-bottom: 6px;
 }
+.app-sidebar nav a {
+  min-height: 42px;
+}
+@media (max-width: 680px) {
+  .app-sidebar nav {
+    min-width: 420px;
+  }
+  .app-sidebar {
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+}
 .operation-message {
   overflow-wrap: anywhere;
 }
@@ -1314,6 +1364,73 @@ button:disabled {
   width: 15px;
   height: 15px;
 }
+.sidebar-toggle,
+.tool-launcher {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 36px;
+  min-height: 36px;
+  padding: 8px;
+  color: var(--ds-text-secondary);
+  background: transparent;
+  border: 1px solid transparent;
+}
+.sidebar-toggle {
+  margin-left: 12px;
+  flex-shrink: 0;
+}
+.sidebar-toggle:hover,
+.tool-launcher:hover {
+  background: var(--ds-surface-raised);
+  border-color: var(--ds-border-default);
+}
+.app-brand {
+  width: calc(var(--app-sidebar) - 48px);
+  min-width: 44px;
+  padding-left: 12px;
+}
+.rig-tools-dialog {
+  margin: 80px 24px auto auto;
+  padding: 24px;
+  width: min(440px, calc(100vw - 32px));
+  border: 1px solid var(--ds-border-default);
+  background: var(--ds-surface-raised);
+  color: var(--ds-text-primary);
+  border-width: 2px;
+  box-shadow: var(--ds-elev-lg) var(--ds-shadow-color);
+}
+.rig-tools-dialog::backdrop {
+  background: var(--ds-surface-overlay);
+}
+.tools-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 20px;
+}
+.tools-heading h2 {
+  font: 600 22px var(--ds-font-display);
+}
+.rig-tools-dialog nav {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.rig-tools-dialog nav a {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 22px 8px;
+  border: 1px solid var(--ds-border-subtle);
+  text-decoration: none;
+}
+.rig-tools-dialog nav a:hover {
+  border-color: var(--ds-accent-primary);
+  color: var(--ds-accent-primary);
+}
 .column-resizer {
   cursor: col-resize;
   touch-action: none;
@@ -1337,9 +1454,46 @@ button:disabled {
 .queue-list {
   border-right: 0;
 }
-@media (max-width: 680px) {
-  .column-resizer {
+@media (min-width: 681px) {
+  :root[data-sidebar='collapsed'] {
+    --app-sidebar: 64px;
+  }
+  [data-sidebar='collapsed'] .workspace-label,
+  [data-sidebar='collapsed'] .nav-section-label,
+  [data-sidebar='collapsed'] .nav-group-label,
+  [data-sidebar='collapsed'] .app-sidebar nav a > span,
+  [data-sidebar='collapsed'] .app-sidebar nav a > small,
+  [data-sidebar='collapsed'] .sidebar-footer {
     display: none;
+  }
+  [data-sidebar='collapsed'] .app-brand {
+    width: 110px;
+    min-width: 110px;
+    padding-left: 12px;
+  }
+  [data-sidebar='collapsed'] .app-sidebar {
+    padding: 16px 6px;
+  }
+  [data-sidebar='collapsed'] .app-sidebar nav a {
+    justify-content: center;
+    padding: 14px 10px;
+  }
+  [data-sidebar='collapsed'] .app-breadcrumb {
+    margin-left: 16px;
+  }
+}
+@media (max-width: 680px) {
+  .sidebar-toggle,
+  .column-resizer,
+  .tool-launcher span {
+    display: none;
+  }
+  .app-brand {
+    width: auto;
+    padding-left: 16px;
+  }
+  .app-header-end {
+    gap: 8px;
   }
 }
 
@@ -1374,6 +1528,9 @@ button:disabled {
   }
 }
 /* Review workspace: queue controls belong to the bounded queue, not above the item. */
+:root {
+  --app-header: 56px;
+}
 .triage-page {
   overflow: hidden;
 }
@@ -2768,5 +2925,15 @@ button:disabled {
   .workspace-refresh {
     font-size: 0 !important;
     padding: 6px !important;
+  }
+  .app-sidebar nav {
+    min-width: 100%;
+  }
+  .app-sidebar nav a {
+    min-width: 44px;
+    padding-inline: 6px;
+  }
+  .app-sidebar nav a[aria-label='All repositories'] {
+    display: none;
   }
 }

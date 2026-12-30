@@ -31,7 +31,7 @@ public static class ManagedProjects
     public const string FileName = "managed-projects.json";
 
     /// <summary>The retired projects' file, beside the registry.</summary>
-    public const string ArchivedFileName = "archived-projects.json";
+    public const string ArchivedFileName = OverlayRegistry.ArchivedFileName;
 
     /// <summary>
     /// The registry rig reads: <paramref name="checkout"/>'s, else the one under <paramref name="workingDirectory"/>,
@@ -44,72 +44,73 @@ public static class ManagedProjects
     }
 
     /// <summary>
-    /// Every project in <paramref name="path"/>, then every retired one in the archive file beside it, disabled so
-    /// their clones stay retained archives and are never offered for cleanup. A missing or malformed file has no
-    /// projects, and an entry with a field of the wrong type is skipped.
+    /// Every project in <paramref name="path"/>, then every retired one in the archive file beside it, disabled so their
+    /// clones stay retained archives and are never offered for cleanup. Those in <paramref name="overlayPath"/> and the
+    /// archive beside it are laid over them by name, so an overlay can also retire a project or bring one back. A missing
+    /// or malformed checkout file has no projects, and an entry with a field of the wrong type is skipped.
     /// </summary>
-    public static IReadOnlyList<ManagedRepoSpec> Load(string path)
+    /// <exception cref="InvalidDataException">The overlay's list or an entry in it is malformed.</exception>
+    public static IReadOnlyList<ManagedRepoSpec> Load(string path, string? overlayPath = null)
     {
         ArgumentNullException.ThrowIfNull(path);
-        if (!File.Exists(path))
+        return Layer(Decode(path, retired: false), File.Exists(path) ? Decode(OverlayRegistry.ArchiveBeside(path), retired: true) : [], overlayPath);
+    }
+
+    /// <summary>
+    /// <see cref="Load"/> for a command that deletes or rewrites what the list does not name: nothing in the list may be
+    /// missing or skipped, so a missing list, any malformed entry and an empty result all throw.
+    /// </summary>
+    /// <exception cref="InvalidDataException">The list cannot be trusted to be whole.</exception>
+    public static IReadOnlyList<ManagedRepoSpec> LoadWhole(string path, string? overlayPath = null)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        if (new[] { path, overlayPath }.FirstOrDefault(file => file is not null && !File.Exists(file)) is { } absent)
         {
-            return [];
+            throw new InvalidDataException($"{absent}: missing, so the projects it should list are unknown");
         }
 
-        return [.. Decode(path, retired: false), .. Decode(Path.Join(Path.GetDirectoryName(path), ArchivedFileName), retired: true)];
+        var specs = Layer(DecodeStrictly(path, retired: false), DecodeStrictly(OverlayRegistry.ArchiveBeside(path), retired: true), overlayPath);
+        return specs.Count > 0
+            ? specs
+            : throw new InvalidDataException($"{path}: no managed projects are declared here{(overlayPath is null ? string.Empty : $" or in {overlayPath}")}");
+    }
+
+    private static IReadOnlyList<ManagedRepoSpec> Layer(IReadOnlyList<ManagedRepoSpec> active, IReadOnlyList<ManagedRepoSpec> retired, string? overlayPath)
+    {
+        var overlay = OverlayRegistry.Read(overlayPath);
+        return
+        [
+            .. overlay.OverActive(active, spec => spec.Name, entry => Whole(entry, retired: false)),
+            .. overlay.OverRetired(retired, spec => spec.Name, entry => Whole(entry, retired: true)),
+        ];
     }
 
     // Entries are decoded one at a time: a misshapen entry is skipped rather than losing the whole registry, which is
     // what the earlier reader did. The typed entry still comes from the source-generated context, so unknown keys such
     // as vercel or ports are ignored without reflection.
-    private static List<ManagedRepoSpec> Decode(string path, bool retired)
+    private static IReadOnlyList<ManagedRepoSpec> Decode(string path, bool retired)
     {
-        if (!File.Exists(path))
-        {
-            return [];
-        }
-
-        string text;
         try
         {
-            text = File.ReadAllText(path);
+            using var document = JsonDocument.Parse(File.ReadAllText(path));
+            return document.RootElement.ValueKind == JsonValueKind.Object
+                && document.RootElement.TryGetProperty("projects", out var projects)
+                && projects.ValueKind == JsonValueKind.Array
+                    ? [.. projects.EnumerateArray().Select(element => Entry(element, retired)).OfType<ManagedRepoSpec>()]
+                    : [];
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException)
         {
             return [];
-        }
-
-        JsonDocument document;
-        try
-        {
-            document = JsonDocument.Parse(text);
-        }
-        catch (JsonException)
-        {
-            return [];
-        }
-
-        using (document)
-        {
-            if (document.RootElement.ValueKind != JsonValueKind.Object
-                || !document.RootElement.TryGetProperty("projects", out var projects)
-                || projects.ValueKind != JsonValueKind.Array)
-            {
-                return [];
-            }
-
-            var specs = new List<ManagedRepoSpec>();
-            foreach (var element in projects.EnumerateArray())
-            {
-                if (Entry(element, retired) is { } spec)
-                {
-                    specs.Add(spec);
-                }
-            }
-
-            return specs;
         }
     }
+
+    // The same file with nothing passed over. Only a missing file is no projects.
+    private static IReadOnlyList<ManagedRepoSpec> DecodeStrictly(string path, bool retired) =>
+        [.. OverlayRegistry.Entries(path).Select(entry => Whole(entry, retired))];
+
+    private static ManagedRepoSpec Whole(RegistryEntry entry, bool retired) =>
+        Entry(JsonElement.Parse(entry.Json.ToJsonString()), retired) ?? throw new InvalidDataException($"{entry.Where}: a field has the wrong type");
 
     private static ManagedRepoSpec? Entry(JsonElement element, bool retired)
     {

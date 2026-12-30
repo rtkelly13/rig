@@ -225,12 +225,21 @@ public static partial class CheckNames
     /// job's <c>name:</c>, falling back to its id. A workflow's <c>env.STATUS_CONTEXT</c> counts too, as
     /// <c>"workflow file :: status"</c>: a commit status it posts. A file that does not parse is skipped, not fatal.
     /// </summary>
-    public static IReadOnlyDictionary<string, string> DiscoverPrCheckNames(string repoPath)
+    public static IReadOnlyDictionary<string, string> DiscoverPrCheckNames(string repoPath) => CheckNamesOn(repoPath, "pull_request");
+
+    /// <summary>
+    /// The same names for the workflows triggered by <c>merge_group</c>: what can report on a merge queue's commit. A
+    /// required check missing here never reports there, so the queue drops every PR when it times out. A job that calls a
+    /// reusable workflow is left out: GitHub reports it as <c>"caller / called job"</c>, never under its own name.
+    /// </summary>
+    public static IReadOnlyDictionary<string, string> DiscoverMergeGroupCheckNames(string repoPath) => CheckNamesOn(repoPath, "merge_group", callers: false);
+
+    private static Dictionary<string, string> CheckNamesOn(string repoPath, string trigger, bool callers = true)
     {
         var found = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var (fileName, workflow) in PrWorkflows(repoPath))
+        foreach (var (fileName, workflow) in WorkflowsOn(repoPath, trigger))
         {
-            foreach (var job in Jobs(workflow))
+            foreach (var job in Jobs(workflow).Where(job => callers || !CallsWorkflow(job.Body)))
             {
                 _ = found.TryAdd(job.Name, $"{fileName} :: {job.Id}");
             }
@@ -258,7 +267,7 @@ public static partial class CheckNames
     /// </remarks>
     public static IReadOnlyList<string> LsLintCheckNames(string repoPath) =>
     [
-        .. PrWorkflows(repoPath)
+        .. WorkflowsOn(repoPath, "pull_request")
             .SelectMany(pair => FailWithLsLint([.. Jobs(pair.Workflow)], LsLintScripts(repoPath)))
             .Distinct(StringComparer.Ordinal),
     ];
@@ -365,8 +374,8 @@ public static partial class CheckNames
             }
             : [];
 
-    // The workflows triggered by pull_request, by file name in ordinal order. Unreadable folders and files name none.
-    private static IEnumerable<(string FileName, YamlMap Workflow)> PrWorkflows(string repoPath)
+    // The workflows triggered by an event, by file name in ordinal order. Unreadable folders and files name none.
+    private static IEnumerable<(string FileName, YamlMap Workflow)> WorkflowsOn(string repoPath, string trigger)
     {
         var workflows = Path.Join(repoPath, ".github", "workflows");
         if (!Directory.Exists(workflows))
@@ -386,7 +395,7 @@ public static partial class CheckNames
 
         return files
             .Select(file => (FileName: Path.GetFileName(file), Workflow: Load(file)))
-            .Where(pair => pair.Workflow is not null && Lookup(pair.Workflow, "jobs") is YamlMap && Triggers(pair.Workflow).Contains("pull_request"))
+            .Where(pair => pair.Workflow is not null && Lookup(pair.Workflow, "jobs") is YamlMap && Triggers(pair.Workflow).Contains(trigger))
             .Select(pair => (pair.FileName, pair.Workflow!));
     }
 
@@ -397,6 +406,9 @@ public static partial class CheckNames
             var id = KeyText(entry.Key);
             return (id, entry.Value is YamlMap body && Lookup(body, "name") is YamlString { Text: var named } ? named : id, entry.Value);
         });
+
+    // Whether a job calls a reusable workflow instead of running steps.
+    private static bool CallsWorkflow(YamlValue job) => job is YamlMap body && Lookup(body, "uses") is not null;
 
     // A job's steps.
     private static IEnumerable<YamlMap> Steps(YamlValue job) =>
@@ -416,18 +428,8 @@ public static partial class CheckNames
     private static bool IsTrue(YamlValue? value) =>
         value is YamlScalar { Rendered: "True" } || value is YamlString { Text: "true" or "True" };
 
-    // `*.y*ml`, as pathlib's glob matches it.
-    private static bool IsWorkflowName(string name)
-    {
-        var dot = name.LastIndexOf('.', StringComparison.Ordinal);
-        if (dot < 0)
-        {
-            return false;
-        }
-
-        var extension = name[(dot + 1)..];
-        return extension.StartsWith('y', StringComparison.Ordinal) && extension.EndsWith("ml", StringComparison.Ordinal) && extension.Length >= 3;
-    }
+    // The two extensions GitHub loads workflows from.
+    private static bool IsWorkflowName(string name) => Path.GetExtension(name) is ".yml" or ".yaml";
 
     // The workflow's top-level mapping with string keys only, the YAML 1.1 `on: → True` key folded back; null when unreadable.
     private static YamlMap? Load(string file)

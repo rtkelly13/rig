@@ -112,7 +112,7 @@ public sealed class OrcaLayoutTests : IDisposable
               {"name": "gone", "repo": "git@github.com:rtkelly13/gone.git", "enabled": false}
             ]}
             """);
-        _ = Write(OrcaLayout.ArchivedProjectsFile, """{"projects": [{"name": "old", "repo": "git@github.com:rtkelly13/old.git", "reason": "archived"}]}""");
+        _ = Write(OrcaLayout.ArchivedProjectsFile, """{"projects": [{"name": "old", "repo": "git@github.com:rtkelly13/old.git", "reason": "archived"}, {"name": "backup", "repo": "local/backup"}]}""");
 
         var declared = OrcaLayout.LoadDeclared(config);
 
