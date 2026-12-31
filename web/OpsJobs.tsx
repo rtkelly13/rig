@@ -1,10 +1,8 @@
 import {
-  Badge,
   Button,
   CodeBlock,
   DataTable,
   EmptyState,
-  InlineAction,
   Select,
   Spinner,
   ToastProvider,
@@ -12,9 +10,19 @@ import {
   useToast,
 } from '@rtkelly-labs/design-system';
 import { useEffect, useState } from 'react';
-import { opsApi, traceLinks, type JobView, type RunOutput, type RunView } from './opsApi';
+import { opsApi, traceLinks, type JobView, type LastRun, type RunOutput, type RunView } from './opsApi';
 import { ago, seconds, when } from './opsFormat';
-import { OpsPage, Outcome, outcomeLabel, PanelState, Toolbar, TraceLinkButtons } from './OpsCommon';
+import {
+  OpsPage,
+  Outcome,
+  outcomeLabel,
+  PageActions,
+  PageState,
+  PanelState,
+  Toolbar,
+  TraceLinkButtons,
+} from './OpsCommon';
+import { ItemGroup, ItemList, ItemRow } from './ItemList';
 import { navigate, updateQuery } from './router';
 import type { Route } from './router';
 
@@ -36,8 +44,20 @@ export function OpsJobs() {
   );
 }
 
+// The runs only say which output a failure left, so the page stands without them. They are asked for by job: the newest
+// runs of all jobs are mostly the frequent ones, and a daily job's failure drops off the end within hours.
+async function loadJobs() {
+  const jobs = await opsApi.jobs();
+  const runs = await Promise.all(
+    jobs
+      .filter((job) => job.last && !job.last.ok)
+      .map((job) => opsApi.runs(job.name, 1).catch((): RunView[] => [])),
+  );
+  return { jobs, runs: runs.flat() };
+}
+
 function JobsPage() {
-  const state = usePolledResource(opsApi.jobs);
+  const state = usePolledResource(loadJobs);
   const toast = useToast();
   // A run starts in the background, so a button waits only for the server to accept it.
   const [starting, setStarting] = useState<string | null>(null);
@@ -66,75 +86,134 @@ function JobsPage() {
   };
 
   return (
-    <OpsPage title="Jobs" lede="The desktop coordinator's jobs and how each one last went.">
-      <Toolbar onRefresh={state.reload} loading={state.loading}>
-        <Button size="sm" onClick={() => start(DUE)} disabled={starting !== null}>
-          Run due jobs
-        </Button>
-      </Toolbar>
+    <OpsPage
+      title="Jobs"
+      actions={
+        <PageActions onRefresh={state.reload} loading={state.loading} updatedAt={state.updatedAt}>
+          <Button size="sm" onClick={() => start(DUE)} disabled={starting !== null}>
+            Run due jobs
+          </Button>
+        </PageActions>
+      }
+    >
       <PanelState state={state}>
-        {(jobs) => (
-          <DataTable<JobView>
-            caption="Coordinator jobs, in the order a run takes them"
-            data={jobs}
-            keyExtractor={(job) => job.name}
-            columns={[
-              {
-                header: 'Job',
-                accessor: (job) => (
-                  <InlineAction className="font-mono" onClick={() => navigate(runsUrl(job.name))}>
-                    {job.name}
-                  </InlineAction>
-                ),
-                rowHeader: true,
-              },
-              { header: 'What it does', accessor: 'description' },
-              {
-                header: 'When',
-                accessor: (job) => (
-                  <span className="flex flex-wrap gap-1">
-                    <Badge accent="quiet">{job.cadence}</Badge>
-                    {job.triggers.map((trigger) => (
-                      <Badge key={trigger} accent="secondary">
-                        {trigger}
-                      </Badge>
-                    ))}
-                  </span>
-                ),
-              },
-              {
-                header: 'Last run',
-                accessor: (job) =>
-                  job.last === null ? (
-                    <span className="text-content-muted">never</span>
-                  ) : (
-                    <span className="flex flex-wrap items-center gap-2">
-                      <Outcome ok={job.last.ok} label={outcomeLabel(job.last)} />
-                      <span>{ago(job.last.started)}</span>
-                      <span className="text-content-muted">{seconds(job.last.seconds)}</span>
-                    </span>
-                  ),
-                enableSorting: true,
-                sortValue: (job) => job.last?.started ?? '',
-              },
-              {
-                header: 'Run',
-                accessor: (job) => (
-                  <Button
-                    size="sm"
-                    aria-label={`Run ${job.name} now`}
-                    onClick={() => start(job.name)}
-                    disabled={starting !== null}
-                  >
-                    Run now
-                  </Button>
-                ),
-              },
-            ]}
-          />
-        )}
+        {({ jobs, runs }) => {
+          const failing = jobs.filter((job) => job.last && !job.last.ok);
+          const waiting = jobs.filter((job) => !job.last);
+          const passing = jobs.filter((job) => job.last?.ok);
+          const row = (job: JobView) => (
+            <JobRow
+              key={job.name}
+              job={job}
+              run={runs.find((run) => run.job === job.name)}
+              onRun={() => start(job.name)}
+              disabled={starting !== null}
+            />
+          );
+          if (!jobs.length)
+            return <EmptyState title="No jobs" description="The coordinator has no jobs on this machine." />;
+          return (
+            <div className="flex max-w-7xl flex-col gap-8">
+              <PageState {...jobsState(jobs.length, failing.length, waiting.length)} />
+              <ItemList>
+                {failing.length ? (
+                  <ItemGroup title="Failing" count={failing.length}>
+                    {failing.map(row)}
+                  </ItemGroup>
+                ) : null}
+                {waiting.length ? (
+                  <ItemGroup title="Not run yet" count={waiting.length}>
+                    {waiting.map(row)}
+                  </ItemGroup>
+                ) : null}
+                {passing.length ? (
+                  <ItemGroup title="Passing" count={passing.length}>
+                    {passing.map(row)}
+                  </ItemGroup>
+                ) : null}
+              </ItemList>
+            </div>
+          );
+        }}
       </PanelState>
     </OpsPage>
+  );
+}
+
+const plural = (count: number) => `${count} ${count === 1 ? 'job' : 'jobs'}`;
+
+function jobsState(total: number, failing: number, waiting: number) {
+  const passing = total - failing - waiting;
+  const rest = [
+    passing ? `${passing} passed on ${passing === 1 ? 'its' : 'their'} last run` : '',
+    waiting ? `${waiting} ${waiting === 1 ? 'has' : 'have'} not run yet` : '',
+  ]
+    .filter(Boolean)
+    .join(', ');
+  if (failing)
+    return {
+      tone: 'danger' as const,
+      headline: `${failing} of ${plural(total)} ${failing === 1 ? 'is' : 'are'} failing`,
+      children: rest ? `${rest}.` : undefined,
+    };
+  if (waiting)
+    return { tone: 'quiet' as const, headline: 'No job is failing', children: `${rest}.` };
+  return { tone: 'success' as const, headline: total === 1 ? 'The job is passing' : `All ${plural(total)} are passing` };
+}
+
+const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+function failure(last: LastRun): string {
+  if (last.error) return sentence(last.error);
+  return last.returncode === null ? 'Failed' : `Exited with code ${last.returncode}`;
+}
+
+function JobRow({
+  job,
+  run,
+  onRun,
+  disabled,
+}: {
+  job: JobView;
+  /** The newest recorded run of a job that failed. */
+  run: RunView | undefined;
+  onRun: () => void;
+  disabled: boolean;
+}) {
+  const { last } = job;
+  const failed = last !== null && !last.ok;
+  return (
+    <ItemRow
+      name={
+        <button className="job-name" onClick={() => navigate(runsUrl(job.name))}>
+          {job.name}
+        </button>
+      }
+      state={failed ? { tone: 'danger', label: failure(last) } : undefined}
+      about={job.description}
+      facts={[
+        `${sentence(job.cadence)} (${job.triggers.join(', ')})`,
+        last ? `${ago(last.started)}, took ${seconds(last.seconds)}` : null,
+      ]}
+      actions={
+        <>
+          {failed ? (
+            <Button size="sm" onClick={() => navigate(runsUrl(job.name, run?.has_output ? run.run_id : ''))}>
+              {run?.has_output ? 'Open output' : 'Open its runs'}
+            </Button>
+          ) : null}
+          <Button
+            size="sm"
+            className={failed ? undefined : 'plain-button'}
+            aria-label={`Run ${job.name} now`}
+            onClick={onRun}
+            disabled={disabled}
+          >
+            Run now
+          </Button>
+        </>
+      }
+    />
   );
 }
 

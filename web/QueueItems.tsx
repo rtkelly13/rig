@@ -1,7 +1,5 @@
-import { Badge } from '@rtkelly-labs/design-system';
 import { Icon } from './Icon';
-import { SignalChip } from './Signals';
-import { failedStates, visibleSignals } from './attention';
+import { failedStates, rowReason } from './attention';
 import type { QueueGroup } from './attention';
 import { age, isUnread, ref } from './model';
 import type { Entry } from './model';
@@ -35,6 +33,8 @@ export function QueueItems({
   order: Entry[];
 }) {
   const positions = new Map(order.map((entry, index) => [ref(entry.item), index + 1]));
+  // The inbox holds only PRs and Issues only issues; the other lists hold both, so their rows say which.
+  const mixed = !['inbox', 'pulls', 'issues'].includes(route.page);
   const row = (entry: Entry) => (
     <li key={ref(entry.item)}>
       <a
@@ -62,33 +62,45 @@ export function QueueItems({
         </span>
         <div className="queue-row-content">
           <div className="queue-row-title">
-            <span
-              className="item-kind"
-              data-kind={entry.item.kind}
-              data-draft={entry.item.facts?.draft}
-            >
-              <Icon name={entry.item.kind === 'pr' ? 'pull' : 'issue'} />
-            </span>
             <strong>{entry.item.title}</strong>
             {entry.item.priority < 4 ? (
-              <Badge accent={entry.item.priority === 0 ? 'danger' : 'quiet'}>
+              <span className="queue-priority" data-priority={entry.item.priority}>
                 P{entry.item.priority}
-              </Badge>
+              </span>
             ) : null}
           </div>
-          <div className="queue-row-repo">
-            {entry.item.repo}
-            <span>#{entry.item.number}</span>
+          <div className="queue-row-where">
+            {mixed ? (
+              <span
+                className="item-kind"
+                data-kind={entry.item.kind}
+                data-draft={entry.item.facts?.draft}
+              >
+                <Icon name={entry.item.kind === 'pr' ? 'pull' : 'issue'} />
+              </span>
+            ) : null}
+            <span>
+              {entry.item.repo} #{entry.item.number}
+            </span>
             <time dateTime={entry.item.created}>{age(entry.item.created)}</time>
-          </div>
-          <div className="queue-signals">
-            {visibleSignals(entry).map((signal) => (
-              <SignalChip key={signal.key} signal={signal} />
-            ))}
             {entry.item.kind === 'pr' ? (
-              <small>{entry.item.lines.toLocaleString()} lines</small>
+              <span>{entry.item.lines.toLocaleString()} lines</span>
             ) : null}
           </div>
+          <p className="queue-row-why">
+            {rowReason(entry).map((signal, index) =>
+              index === 0 ? (
+                <span key={signal.key} data-tone={signal.tone} title={signal.title}>
+                  {signal.label}
+                </span>
+              ) : (
+                <span key={signal.key} title={signal.title}>
+                  {' · '}
+                  {signal.label}
+                </span>
+              ),
+            )}
+          </p>
         </div>
       </a>
     </li>

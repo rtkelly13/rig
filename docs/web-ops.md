@@ -6,12 +6,16 @@ replaces the standalone hub (port 4593) from PR #274: same panels, one server, o
 | Page | Path | Reads |
 |---|---|---|
 | Attention | `/ops` | failed jobs (last run) and the worktree decisions feed |
-| Jobs | `/ops/jobs` | `GET /api/ops/jobs`; **Run due jobs** and each row's **Run now** `POST /api/ops/jobs/run` |
+| Jobs | `/ops/jobs` | `GET /api/ops/jobs`, and `GET /api/ops/runs?job=` for each failing job's output; **Run due jobs** and each row's **Run now** `POST /api/ops/jobs/run` |
 | Runs | `/ops/runs?job=&run=` | `GET /api/ops/runs`, `GET /api/ops/runs/<job>/<run_id>/output` |
 | Telemetry | `/ops/telemetry?days=` | `GET /api/ops/telemetry/status`, `GET /api/ops/telemetry/traces` |
 | Decisions | `/ops/decisions` | `GET /api/ops/decisions` |
 | Trim | `/ops/trim` | `GET /api/ops/estate/disk`, `GET /api/ops/estate/trim`, `POST /api/ops/estate/trim/apply` |
 | Explore | `/ops/explore` | `GET /api/ops/explore`, `POST /api/ops/explore/sources*`, `POST /api/ops/explore/urls/policy`, `POST /api/ops/explore/sync*` |
+
+Jobs opens with its state (how many are failing), then lists the failing jobs before the rest. Its rows are an
+`ItemList` (`web/ItemList.tsx`), for things that each have a name and a state; a page whose values are compared down a
+column, sorted or selected keeps a `DataTable`.
 
 ## Running it
 

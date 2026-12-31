@@ -13,6 +13,7 @@ export function QueueFilters({
   repos,
   count,
   total,
+  needs,
   readinessCounts,
 }: {
   route: Route;
@@ -20,6 +21,8 @@ export function QueueFilters({
   repos: string[];
   count: number;
   total: number;
+  /** How many of them have something for somebody to do. */
+  needs: number;
   readinessCounts: number[];
 }) {
   const [open, setOpen] = useState(false);
@@ -149,7 +152,11 @@ export function QueueFilters({
         </Popover>
       </div>
       <div className="queue-summary" aria-live="polite">
-        <span>{count === total ? `${count} items` : `${count} of ${total} items`}</span>
+        <span className="queue-count">
+          {needs ? <strong>{needs} to act on</strong> : null}
+          {needs ? ' · ' : ''}
+          {count === total ? `${count} items` : `${count} of ${total} items`}
+        </span>
         {filters.length ? (
           <>
             <span className="filter-summary" title={filters.join(', ')}>

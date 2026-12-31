@@ -149,6 +149,19 @@ public sealed class InboxStackTests(BrowserFixture fixture) : InboxTest(fixture)
     }
 
     [Fact]
+    public async Task A_row_says_what_to_do_first_and_the_list_counts_what_to_act_on()
+    {
+        var first = Item(1);
+        Save(
+            first with { Facts = new QueueFacts { ChecksState = "FAILURE", Mergeable = "CONFLICTING", Comments = 4 } },
+            Item(2) with { Facts = new QueueFacts { ViewerAuthored = true, ReviewDecision = "APPROVED", ChecksState = "SUCCESS", Comments = 2 } });
+        await Page.GotoAsync(Origin + "/triage/inbox");
+        await Expect(Page.Locator(".queue-row-why").Nth(0)).ToHaveTextAsync("Checks failed · Resolve conflicts");
+        await Expect(Page.Locator(".queue-row-why").Nth(1)).ToHaveTextAsync("Approved · Checks passed");
+        await Expect(Page.Locator(".queue-count")).ToHaveTextAsync("1 to act on · 2 items");
+    }
+
+    [Fact]
     public async Task Scoped_readiness_and_own_pr_actions()
     {
         var first = Item(1);

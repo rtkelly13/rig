@@ -7,6 +7,8 @@ import {
   type ResourceStateValue,
 } from '@rtkelly-labs/design-system';
 import type { ReactNode } from 'react';
+import type { Tone } from './attention';
+import { ago } from './opsFormat';
 import type { TraceLinks } from './opsApi';
 
 // HyperDX first; Aspire only while it is answering, since it keeps live data only.
@@ -89,10 +91,58 @@ export function Toolbar({
   );
 }
 
-export function OpsPage({ title, lede, children }: { title: string; lede: string; children: ReactNode }) {
+/** Refresh and the page's own actions, for the line its title is on. */
+export function PageActions({
+  children,
+  onRefresh,
+  loading,
+  updatedAt,
+}: {
+  children?: ReactNode;
+  onRefresh: () => void;
+  loading: boolean;
+  updatedAt: number | undefined;
+}) {
   return (
-    <ShellPage title={title} className="ops-page">
-      <p className="text-content-muted">{lede}</p>
+    <>
+      {updatedAt !== undefined ? (
+        <span className="hidden type-note text-content-muted lg:inline">
+          Updated {ago(new Date(updatedAt).toISOString())}
+        </span>
+      ) : null}
+      <Button size="sm" onClick={onRefresh} pending={loading} pendingLabel="Refreshing">
+        Refresh
+      </Button>
+      {children}
+    </>
+  );
+}
+
+/** What the page says today, before anything else on it: one line in its tone, then the rest in plain words. */
+export function PageState({ tone, headline, children }: { tone: Tone; headline: string; children?: ReactNode }) {
+  return (
+    <div className="page-state" data-tone={tone}>
+      <strong className="type-heading-2">{headline}</strong>
+      {children ? <p>{children}</p> : null}
+    </div>
+  );
+}
+
+export function OpsPage({
+  title,
+  lede,
+  actions,
+  children,
+}: {
+  title: string;
+  /** What the page is, for one that cannot open with its state. */
+  lede?: string;
+  actions?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <ShellPage title={title} actions={actions} className="ops-page">
+      {lede ? <p className="text-content-muted">{lede}</p> : null}
       {children}
     </ShellPage>
   );

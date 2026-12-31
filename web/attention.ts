@@ -80,13 +80,26 @@ export function agentSignal(entry: Entry): Signal | null {
     title: where,
   };
 }
-/** The first *count* signals, keeping the agent's verdict in view when there is one. */
-export function visibleSignals(entry: Entry, count = 3): Signal[] {
+/**
+ * Why a row is in the list, in at most two signals: what to do first, then the agent's verdict or the next thing to do.
+ * With nothing to do it says how the item stands, not how much has been said about it.
+ */
+export function rowReason(entry: Entry): Signal[] {
   const all = signals(entry);
-  const top = all.slice(0, count);
   const agent = all.find((signal) => signal.key.startsWith('agent-'));
-  return agent && !top.includes(agent) ? [...all.slice(0, count - 1), agent] : top;
+  const actions = all.filter((signal) => signal.action);
+  const first = actions[0];
+  if (first) {
+    const second = [agent, ...actions].find((signal) => signal && signal !== first);
+    return second ? [first, second] : [first];
+  }
+  const standing = all.filter((signal) => signal.key !== 'comments');
+  const approved = standing.filter((signal) => signal.key === 'approved');
+  return [...approved, ...standing.filter((signal) => signal.key !== 'approved')].slice(0, 2);
 }
+/** Whether somebody has something to do here. An item whose signals were never fetched does not say. */
+export const needsYou = (entry: Entry) =>
+  signals(entry).some((signal) => signal.action && signal.key !== 'unknown');
 export function signals(entry: Entry): Signal[] {
   const { item } = entry;
   if (item.state !== 'OPEN')

@@ -10,7 +10,7 @@ import { Icon } from './Icon';
 import { QueueFilters } from './QueueFilters';
 import { QueueItems } from './QueueItems';
 import { QueueScope } from './QueueScope';
-import { groupEntries, signals } from './attention';
+import { groupEntries, needsYou, signals } from './attention';
 
 const titles: Record<QueueView, string> = {
   inbox: 'Review inbox',
@@ -263,6 +263,9 @@ export function Queue({ route, state }: { route: Route; state: QueueState }) {
             repos={repos}
             count={entries.length}
             total={all.length}
+            needs={
+              ['inbox', 'pulls', 'issues'].includes(view) ? entries.filter(needsYou).length : 0
+            }
             readinessCounts={readiness.map(
               (_, index) => activePrs.filter((entry) => entry.item.readiness === index).length,
             )}

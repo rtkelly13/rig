@@ -253,8 +253,8 @@ public sealed class OpsBrowserTests(BrowserFixture fixture) : BrowserTest(fixtur
     public async Task Jobs_link_to_their_runs_and_runs_link_to_traces()
     {
         await Page.GotoAsync($"{Origin}/ops/jobs");
-        await Expect(Page.GetByRole(AriaRole.Table)).ToContainTextAsync("Fetch every managed repo");
-        await Expect(Page.GetByRole(AriaRole.Table)).ToContainTextAsync("never");
+        await Expect(Page.GetByRole(AriaRole.Region, new() { Name = "Failing" })).ToContainTextAsync("Fetch every managed repo");
+        await Expect(Page.GetByRole(AriaRole.Region, new() { Name = "Not run yet" })).ToContainTextAsync("Prune merged branches");
         await Page.Button("sync").ClickAsync();
         await Expect(Page).ToHaveURLAsync($"{Origin}/ops/runs?job=sync");
         await Expect(Page.Link("HyperDX", exact: false)).ToHaveAttributeAsync("href", $"http://localhost:8080/trace/{Trace}");
@@ -262,6 +262,21 @@ public sealed class OpsBrowserTests(BrowserFixture fixture) : BrowserTest(fixtur
         await Expect(Page.Text("fatal: remote hung up")).ToBeVisibleAsync();
         await Page.Button("Close", exact: false).ClickAsync();
         await Expect(Page).ToHaveURLAsync($"{Origin}/ops/runs?job=sync");
+    }
+
+    [Fact]
+    public async Task Jobs_open_with_what_is_failing_and_lead_to_its_output_on_a_phone()
+    {
+        await Page.ViewportAsync(390, 844);
+        await Page.GotoAsync($"{Origin}/ops/jobs");
+        await Expect(Page.Text("1 of 2 jobs is failing")).ToBeVisibleAsync();
+        await Expect(Page.Text("1 has not run yet.")).ToBeVisibleAsync();
+        var failing = Page.GetByRole(AriaRole.Region, new() { Name = "Failing" });
+        await Expect(failing).ToContainTextAsync("Exited with code 1");
+        Assert.True(await Page.FitsWidthAsync());
+        await failing.Button("Open output").ClickAsync();
+        await Expect(Page).ToHaveURLAsync($"{Origin}/ops/runs?job=sync&run=r2");
+        await Expect(Page.Text("fatal: remote hung up")).ToBeVisibleAsync();
     }
 
     [Fact]

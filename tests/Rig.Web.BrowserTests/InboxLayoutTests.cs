@@ -142,7 +142,7 @@ public sealed class InboxLayoutTests(BrowserFixture fixture) : InboxTest(fixture
         await Expect(Page.Heading("Why this change", exact: false)).ToBeVisibleAsync();
         Assert.True(await Page.EvaluateAsync<bool>("window.injected === undefined"));
         await Expect(Page.Heading("PR feed 0")).ToBeVisibleAsync();
-        foreach (var (width, target) in new[] { (1280, 972), (1440, 1112), (1920, 1552) })
+        foreach (var (width, target) in new[] { (1280, 872), (1440, 1012), (1920, 1432) })
         {
             await Page.ViewportAsync(width, 1000);
             var pane = await Page.Locator(".detail-pane").BoxAsync();
@@ -178,6 +178,36 @@ public sealed class InboxLayoutTests(BrowserFixture fixture) : InboxTest(fixture
         await Expect(Page.Combobox("Repository")).ToHaveTextAsync("owner/repo");
         await Page.Keyboard.PressAsync("Escape");
         Assert.True(await Page.FitsWidthAsync());
+    }
+
+    [Theory]
+    [InlineData(1440, 900, 13)]
+    [InlineData(390, 844, 14)]
+    public async Task Text_is_readable_and_larger_on_a_phone(int width, int height, int smallest)
+    {
+        await Page.ViewportAsync(width, height);
+        foreach (var path in new[] { "/triage/inbox", "/triage/inbox/owner/repo/1", "/triage/issues" })
+        {
+            await Page.GotoAsync(Origin + path);
+            await Expect(Page.Locator(path.EndsWith("/1", StringComparison.Ordinal) ? ".detail-pane" : ".queue-row").First).ToBeVisibleAsync();
+            var small = await Page.EvaluateAsync<string[]>(
+                """
+                smallest => {
+                  const walker = document.createTreeWalker(document.querySelector('main'), NodeFilter.SHOW_TEXT);
+                  const found = [];
+                  while (walker.nextNode()) {
+                    const element = walker.currentNode.parentElement;
+                    const text = walker.currentNode.data.trim();
+                    if (!text || element.closest('sup') || !element.checkVisibility() || element.getBoundingClientRect().width < 2) continue;
+                    const size = parseFloat(getComputedStyle(element).fontSize);
+                    if (size > 0 && size < smallest) found.push(`${size}px ${text}`);
+                  }
+                  return found;
+                }
+                """,
+                smallest);
+            Assert.Empty(small);
+        }
     }
 
     [Fact]
