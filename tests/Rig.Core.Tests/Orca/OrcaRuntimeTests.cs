@@ -145,6 +145,25 @@ public sealed class OrcaRuntimeTests : IDisposable
         Assert.Empty(await Runtime(new ScriptedExchange(Answer("{}"))).FolderWorkspacesAsync(Token));
     }
 
+    [Fact]
+    public async Task A_truncated_activity_call_retries_once_with_total_count_and_still_refuses_partial_results()
+    {
+        var retry = new ScriptedExchange(
+            Answer("""{"truncated": true, "totalCount": 331, "worktrees": [{"worktreeId": "w1", "agents": []}]}"""),
+            Answer("""{"truncated": false, "totalCount": 331, "worktrees": [{"worktreeId": "w1", "agents": []}, {"worktreeId": "w2", "agents": []}]}"""));
+
+        var activity = await Runtime(retry).ActivityAsync(Token);
+
+        Assert.Equal(["w1", "w2"], activity.Select(item => item.WorktreeId));
+        Assert.Equal(2, retry.Requests.Count);
+        Assert.Contains("\"limit\":381", retry.Requests[1].Request, StringComparison.Ordinal);
+
+        var stillTruncated = new ScriptedExchange(
+            Answer("""{"truncated": true, "totalCount": 331, "worktrees": [{"worktreeId": "w1", "agents": []}]}"""),
+            Answer("""{"truncated": true, "totalCount": 331, "worktrees": [{"worktreeId": "w1", "agents": []}]}"""));
+        _ = await Assert.ThrowsAsync<OrcaUnavailableException>(() => Runtime(stillTruncated).ActivityAsync(Token));
+    }
+
     [Theory]
     [InlineData("""[1]""")]
     [InlineData("""{"state": "working"}""")]

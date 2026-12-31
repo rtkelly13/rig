@@ -105,14 +105,25 @@ public static class OrcaProjects
     public static async Task<IReadOnlyList<OrcaWorktree>> WorktreesAsync(this OrcaRuntime runtime, CancellationToken cancellationToken = default) =>
         Read(await Call(runtime, "worktree.list", new JsonObject(), cancellationToken).ConfigureAwait(false), "worktree.list", result => List(result, "worktrees", Worktree));
 
-    /// <summary>Terminals and agents per worktree. Throws rather than answer from a truncated list.</summary>
+    /// <summary>Terminals and agents per worktree. Retries once with <c>limit = totalCount</c> if truncated, then throws rather than answer from a partial list.</summary>
     public static async Task<IReadOnlyList<OrcaActivity>> ActivityAsync(this OrcaRuntime runtime, CancellationToken cancellationToken = default)
     {
-        var result = await Call(runtime, "worktree.ps", new JsonObject(), cancellationToken).ConfigureAwait(false);
-        var (truncated, activity) = Read(result, "worktree.ps", reply => (OrcaJson.Bool(reply, "truncated"), List(reply, "worktrees", Activity)));
+        var (truncated, totalCount, activity) = await ReadActivityAsync(runtime, new JsonObject(), cancellationToken).ConfigureAwait(false);
+        if (truncated == true && totalCount is > 0 && totalCount > activity.Count)
+        {
+            (truncated, _, activity) = await ReadActivityAsync(runtime, new JsonObject { ["limit"] = totalCount.Value + 50 }, cancellationToken).ConfigureAwait(false);
+        }
+
         return truncated == true
             ? throw new OrcaUnavailableException("Orca truncated worktree.ps; refusing to judge worktrees it did not report")
             : activity;
+    }
+
+    private static async Task<(bool? Truncated, long? TotalCount, IReadOnlyList<OrcaActivity> Activity)> ReadActivityAsync(
+        OrcaRuntime runtime, JsonObject parameters, CancellationToken cancellationToken)
+    {
+        var result = await Call(runtime, "worktree.ps", parameters, cancellationToken).ConfigureAwait(false);
+        return Read(result, "worktree.ps", reply => (OrcaJson.Bool(reply, "truncated"), OrcaJson.Integer(reply, "totalCount"), List(reply, "worktrees", Activity)));
     }
 
     /// <summary>

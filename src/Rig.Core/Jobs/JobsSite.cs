@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Rig.Core.Roots;
 
 namespace Rig.Core.Jobs;
 
@@ -75,7 +76,8 @@ public sealed record JobsSite(string Plan, string PersonalRoot, IReadOnlyDiction
             [TraceHomeVariable] = Path.Join(appData, "traces"),
         };
         var source = SourceRepo(Path.Join(runtime, "state.json"));
-        var root = source is null ? personalRoot : Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(source)) ?? personalRoot;
+        var codeRoot = source is null ? null : CodeRoot.Find(source) ?? CodeRoot.FromCheckout(source);
+        var root = codeRoot is null ? personalRoot : CodeRoot.Personal(codeRoot);
         return new JobsSite(plan, root, environment);
     }
 
