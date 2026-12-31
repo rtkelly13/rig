@@ -29,7 +29,7 @@
       "icon": "SquareTerminal"
     },
     "design-system": {
-      "path": "~/code/rtkelly-labs/design-system",
+      "path": "~/code/umbound/design-system",
       "setup": "set -e\nmkdir -p temp\n[ -e TODO.md ] || printf '# TODO: %s\\n\\n- [ ] Local tasks and notes (gitignored)\\n' \"$(git branch --show-current)\" > TODO.md\npnpm install",
       "external_worktree_visibility": "show",
       "base_ref": "origin/main",
@@ -47,7 +47,7 @@
       "icon": "Globe"
     },
     "mermaid-toolkit": {
-      "path": "~/code/rtkelly-labs/mermaid-toolkit",
+      "path": "~/code/umbound/mermaid-toolkit",
       "setup": "set -e\nmkdir -p temp\n[ -e TODO.md ] || printf '# TODO: %s\\n\\n- [ ] Local tasks and notes (gitignored)\\n' \"$(git branch --show-current)\" > TODO.md\npnpm install",
       "external_worktree_visibility": "hide",
       "base_ref": "origin/main",
@@ -56,19 +56,19 @@
       "icon": "Shapes"
     },
     "Parquet.SourceGenerator": {
-      "path": "~/code/rtkelly-labs/Parquet.SourceGenerator",
+      "path": "~/code/umbound/Parquet.SourceGenerator",
       "base_ref": "origin/main",
       "color": "#0284c7",
       "icon": "Code2"
     },
     "Parquet.TypeProvider": {
-      "path": "~/code/rtkelly-labs/Parquet.TypeProvider",
+      "path": "~/code/umbound/Parquet.TypeProvider",
       "base_ref": "origin/main",
       "color": "#06b6d4",
       "icon": "Braces"
     },
     "Lake.NET": {
-      "path": "~/code/rtkelly-labs/Lake.NET",
+      "path": "~/code/umbound/Lake.NET",
       "color": "#38bdf8",
       "icon": "Database",
       "setup": "set -e\nmkdir -p temp\n[ -e TODO.md ] || printf '# TODO: %s\\n\\n- [ ] Local tasks and notes (gitignored)\\n' \"$(git branch --show-current)\" > TODO.md\ngit submodule update --init\ndotnet restore Iceberg.Net.slnx\nuv sync --project interop",
@@ -76,19 +76,19 @@
       "worktree_base_path": "../.worktrees"
     },
     "Diffra": {
-      "path": "~/code/rtkelly-labs/Diffra",
+      "path": "~/code/umbound/Diffra",
       "base_ref": "origin/main",
       "color": "#f59e0b",
       "icon": "Layers"
     },
     "Diffra.Guardrails": {
-      "path": "~/code/rtkelly-labs/Diffra.Guardrails",
+      "path": "~/code/umbound/Diffra.Guardrails",
       "base_ref": "origin/main",
       "color": "#fbbf24",
       "icon": "emoji:🛡️"
     },
     "docs": {
-      "path": "~/code/rtkelly-labs/docs",
+      "path": "~/code/umbound/docs",
       "base_ref": "origin/main",
       "color": "#3b82f6",
       "icon": "emoji:📚"
@@ -142,25 +142,25 @@
       "icon": "Server"
     },
     "Arrow.SourceGenerator": {
-      "path": "~/code/rtkelly-labs/Arrow.SourceGenerator",
+      "path": "~/code/umbound/Arrow.SourceGenerator",
       "base_ref": "origin/main",
       "color": "#d946ef",
       "icon": "emoji:🏹"
     },
     "Lake.Parquet": {
-      "path": "~/code/rtkelly-labs/Lake.Parquet",
+      "path": "~/code/umbound/Lake.Parquet",
       "base_ref": "origin/main",
       "color": "#a16207",
       "icon": "emoji:🪵"
     },
     "github-actions": {
-      "path": "~/code/rtkelly-labs/github-actions",
+      "path": "~/code/umbound/github-actions",
       "base_ref": "origin/main",
       "color": "#64748b",
       "icon": "Cpu"
     },
-    "anabranch": {
-      "path": "~/code/rtkelly-labs/anabranch",
+    "oxbow": {
+      "path": "~/code/umbound/oxbow",
       "setup": "set -e\nmkdir -p temp\n[ -e TODO.md ] || printf '# TODO: %s\\n\\n- [ ] Local tasks and notes (gitignored)\\n' \"$(git branch --show-current)\" > TODO.md\ndotnet tool restore\ndotnet restore Oxbow.slnx",
       "external_worktree_visibility": "show",
       "base_ref": "origin/main",
@@ -169,13 +169,31 @@
       "icon": "emoji:🌊"
     },
     "matchmark": {
-      "path": "~/code/rtkelly-labs/matchmark",
+      "path": "~/code/umbound/matchmark",
       "setup": "set -e\nmkdir -p temp\n[ -e TODO.md ] || printf '# TODO: %s\\n\\n- [ ] Local tasks and notes (gitignored)\\n' \"$(git branch --show-current)\" > TODO.md",
       "external_worktree_visibility": "show",
       "base_ref": "origin/main",
       "worktree_base_path": "temp",
       "color": "#7c3aed",
       "icon": "emoji:🎯"
+    },
+    "foundations": {
+      "path": "~/code/umbound/foundations",
+      "base_ref": "origin/main",
+      "color": "#475569",
+      "icon": "emoji:🧱"
+    },
+    "Proofmark": {
+      "path": "~/code/umbound/Proofmark",
+      "base_ref": "origin/main",
+      "color": "#16a34a",
+      "icon": "emoji:✅"
+    },
+    "factory": {
+      "path": "~/code/umbound/factory",
+      "base_ref": "origin/main",
+      "color": "#ea580c",
+      "icon": "emoji:🏭"
     },
     "estate-memory": {
       "path": "~/code/rtkelly-labs/estate-memory",

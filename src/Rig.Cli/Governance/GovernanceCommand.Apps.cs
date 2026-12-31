@@ -13,7 +13,7 @@ internal sealed partial class GovernanceCommand
     private Command Apps()
     {
         var path = new Argument<string?>("target_dir") { Description = "Target repository directory path (defaults to org scan)", Arity = ArgumentArity.ZeroOrOne };
-        var org = new Option<string>("--org", "-o") { Description = "Target GitHub organization or account", DefaultValueFactory = _ => "rtkelly-labs" };
+        var org = new Option<string>("--org", "-o") { Description = "Target GitHub organization or account", DefaultValueFactory = _ => "umbound" };
         var audit = new Option<bool>("--audit") { Description = "Audit GitHub Apps installations and repo scoping" };
         var enforce = new Option<bool>("--enforce") { Description = "Sync missing repo connections and apply in-repo config" };
         var dryRun = new Option<bool>("--dry-run") { Description = "Preview API mutations without applying" };

@@ -43,6 +43,7 @@ Hard boundaries:
   - `podman info --format '{{.Host.Security.Rootless}}'` (must report `true`)
   - `rig factory doctor`
   - `rig factory token --account rtkelly-labs`
+  - `rig factory token --account umbound`
   - `rig tools status web`
   - `systemctl --user is-active rig-jobs.timer rig-web.service orca-serve.service`
 
@@ -51,4 +52,4 @@ Return a concise report with these four sections:
 - **Updated automatically.** Old -> new versions for `rig` runtime, `mise` tools, `@openartifactsai/cli`, agent context syncs, and Orca automations reconciled.
 - **Orca status.** Running version vs latest `stablyai/orca` release, and whether a newer `orca-linux.AppImage` was staged at `/home/ryank/.local/bin/orca-ide` (with backup status).
 - **Pending OS updates and reboot flag.** Pending package count, highlighted core/security packages (`linux*`, `glibc`, `openssl`, `systemd`, `tailscale`, `podman`), running vs installed kernel comparison, and the exact `omarchy update` command when updates wait (noting the LUKS passphrase prompt).
-- **Host health.** Pass/fail summary for rootless `podman`, `rig factory doctor`, `rig factory token --account rtkelly-labs`, `rig tools status web`, and `systemctl --user is-active rig-jobs.timer rig-web.service orca-serve.service`, plus any failing step details.
+- **Host health.** Pass/fail summary for rootless `podman`, `rig factory doctor`, `rig factory token --account rtkelly-labs`, `rig factory token --account umbound`, `rig tools status web`, and `systemctl --user is-active rig-jobs.timer rig-web.service orca-serve.service`, plus any failing step details.
