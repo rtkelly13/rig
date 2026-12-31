@@ -109,7 +109,6 @@ public sealed class MacUi : AxReader, IDisposable
     /// <summary>The most elements one session retains.</summary>
     public const int RetainLimit = 100000;
 
-    private const int InvalidUiElement = -25202;
     private const int CannotComplete = -25204;
     private const int EscapeKey = 53;
     private const int HidEventTap = 0;
@@ -231,8 +230,10 @@ public sealed class MacUi : AxReader, IDisposable
     /// Types <paramref name="text"/> into the empty group editor <paramref name="node"/>, so Chrome notifies its
     /// controller: AXSetValue sets the text without that notice, so it does not rename a group. Quartz Unicode input
     /// follows the typing path, eight characters at a time, each chunk after <paramref name="guard"/> and a focus check.
+    /// When <paramref name="pid"/> is given, events go straight to that process (<c>CGEventPostToPid</c>), so they
+    /// cannot leak to another app or reset macOS's input idle clock.
     /// </summary>
-    public void SetText(AxNode node, string text, Action guard)
+    public void SetText(AxNode node, string text, Action guard, int? pid = null)
     {
         ArgumentNullException.ThrowIfNull(text);
         ArgumentNullException.ThrowIfNull(guard);
@@ -260,7 +261,7 @@ public sealed class MacUi : AxReader, IDisposable
                 }
 
                 // Post owns the event from here, releasing it whatever happens.
-                Post(inputEvent, () => _ui.SetUnicode(inputEvent, chunk));
+                Post(inputEvent, () => _ui.SetUnicode(inputEvent, chunk), pid);
             }
         }
     }
@@ -354,12 +355,15 @@ public sealed class MacUi : AxReader, IDisposable
         }
     }
 
-    /// <summary>Presses and releases the key with virtual <paramref name="code"/>.</summary>
-    public void Key(ushort code)
+    /// <summary>
+    /// Presses and releases the key with virtual <paramref name="code"/>. When <paramref name="pid"/> is given, posts
+    /// straight to that process (<c>CGEventPostToPid</c>) so macOS's input idle clock is not reset.
+    /// </summary>
+    public void Key(ushort code, int? pid = null)
     {
         foreach (var down in new[] { true, false })
         {
-            Post(_ui.KeyEvent(code, down));
+            Post(_ui.KeyEvent(code, down), pid: pid);
         }
     }
 
@@ -538,8 +542,9 @@ public sealed class MacUi : AxReader, IDisposable
         }
     }
 
-    // Posts an owned event to the HID tap with no modifiers, after an optional preparation; always releases it.
-    private void Post(nint inputEvent, Action? prepare = null)
+    // Posts an owned event with no modifiers, after an optional preparation; always releases it. When pid is given,
+    // posts directly to that process (CGEventPostToPid) so synthetic keystrokes never reset MacPresence's idle clock.
+    private void Post(nint inputEvent, Action? prepare = null, int? pid = null)
     {
         if (inputEvent == 0)
         {
@@ -550,7 +555,14 @@ public sealed class MacUi : AxReader, IDisposable
         {
             prepare?.Invoke();
             _ui.SetFlags(inputEvent, 0);
-            _ui.Post(HidEventTap, inputEvent);
+            if (pid is { } target)
+            {
+                _ui.PostToPid(target, inputEvent);
+            }
+            else
+            {
+                _ui.Post(HidEventTap, inputEvent);
+            }
         }
         finally
         {

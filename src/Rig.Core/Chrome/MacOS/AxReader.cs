@@ -76,6 +76,9 @@ public class AxReader
     /// <summary>Subtrees never read: page content, and the menu bar's own large tree.</summary>
     public static readonly IReadOnlySet<string> SkippedRoles = new HashSet<string>(["AXWebArea", "AXMenuBar"], StringComparer.Ordinal);
 
+    /// <summary>kAXErrorInvalidUIElement: the element disappeared while reading or acting on it.</summary>
+    protected const int InvalidUiElement = -25202;
+
     // kAXErrorAttributeUnsupported and kAXErrorNoValue: the element has no such value, which is an answer.
     private static readonly int[] NoValue = [-25205, -25212];
     private static readonly TimeSpan WindowsDeadline = TimeSpan.FromSeconds(1);
@@ -194,6 +197,11 @@ public class AxReader
         if (NoValue.Contains(error))
         {
             return 0;
+        }
+
+        if (error == InvalidUiElement)
+        {
+            throw new InvalidUiElementException($"AX read failed ({error})");
         }
 
         return error != 0 ? throw new AccessibilityUnavailableException($"AX read failed ({error})") : value;

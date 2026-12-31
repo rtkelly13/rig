@@ -490,14 +490,14 @@ public sealed partial class ChromeMac : IChromeWindowReader, IChromeTabActions, 
                     }
 
                     var unnamed = Poll(() => Arrival(tab, home, live.Window.ProfileDir ?? "", ""), wait);
-                    action.Ui.SetText(field, title, () => ForegroundOrThrow(tab.WindowHandle));
+                    action.Ui.SetText(field, title, () => ForegroundOrThrow(tab.WindowHandle), live.Pid);
                     ForegroundOrThrow(tab.WindowHandle);
                     if (!action.Ui.Focused(field))
                     {
                         throw new ChromeMacException("Group title field lost focus");
                     }
 
-                    action.Ui.Key(36); // Return
+                    action.Ui.Key(36, live.Pid); // Return
                     if (unnamed.Group is null)
                     {
                         throw new ChromeMacException("New group identity could not be established");
@@ -733,35 +733,76 @@ public sealed partial class ChromeMac : IChromeWindowReader, IChromeTabActions, 
         return (current, [], "Chrome's tabs kept changing during the read");
     }
 
-    // Chrome's AX windows for process pid, or none with why.
+    // Chrome's AX windows for process pid, or none with why. An element that vanishes while Chrome updates its tab
+    // strip (-25202) is transient, so it is retried up to ReadAttempts before dropping AX evidence.
     private (IReadOnlyList<AxNode> Windows, string? Problem) AxWindows(int pid)
     {
         using var activity = Source.StartActivity("chrome_mac.ax_read");
-        try
+        for (var attempt = 0; attempt < ReadAttempts; attempt++)
         {
-            var windows = new AxReader(_api()).Windows(pid);
-            activity?.SetTag("ax.windows", windows.Count);
-            return (windows, windows.Count == 0 ? NoAxWindows : null);
+            try
+            {
+                var windows = new AxReader(_api()).Windows(pid);
+                activity?.SetTag("ax.windows", windows.Count);
+                return (windows, windows.Count == 0 ? NoAxWindows : null);
+            }
+            catch (InvalidUiElementException) when (attempt + 1 < ReadAttempts)
+            {
+                _sleep(PollInterval);
+            }
+            catch (AccessibilityUnavailableException error)
+            {
+                activity?.SetStatus(ActivityStatusCode.Error, error.Message);
+                return ([], error.Message);
+            }
         }
-        catch (AccessibilityUnavailableException error)
-        {
-            activity?.SetStatus(ActivityStatusCode.Error, error.Message);
-            return ([], error.Message);
-        }
+
+        return ([], NoAxWindows);
     }
 
     private Live ReadLive(MacUi ui, ChromeTab expected)
     {
-        // One bracketed read gives both the windows to check the tab against and the retained AX nodes to act on. The
-        // second snapshot is the stability check; here a change refuses rather than retrying.
-        var snapshot = _jxa.Snapshot();
-        if (snapshot.Windows.Count == 0)
+        // One bracketed read gives both the windows to check the tab against and the retained AX nodes to act on. A
+        // live page can retitle or Chrome can finish activating mid-read, so an unsettled bracket or a transient
+        // vanished element (-25202) is retried up to ReadAttempts before refusing.
+        JxaSnapshot? snapshot = null;
+        IReadOnlyList<AxNode>? axWindows = null;
+        var probe = _jxa.Snapshot();
+        for (var attempt = 0; attempt < ReadAttempts; attempt++)
         {
-            throw new ChromeMacException("Chrome has no windows");
+            if (probe.Windows.Count == 0)
+            {
+                throw new ChromeMacException("Chrome has no windows");
+            }
+
+            IReadOnlyList<AxNode> read;
+            try
+            {
+                read = ui.BrowserWindows(probe.Pid);
+            }
+            catch (InvalidUiElementException) when (attempt + 1 < ReadAttempts)
+            {
+                _sleep(PollInterval);
+                probe = _jxa.Snapshot();
+                continue;
+            }
+
+            var after = _jxa.Snapshot();
+            if (SnapshotsEqual(probe, after))
+            {
+                snapshot = probe;
+                axWindows = read;
+                break;
+            }
+
+            probe = after;
+            if (attempt + 1 < ReadAttempts)
+            {
+                _sleep(PollInterval);
+            }
         }
 
-        var axWindows = ui.BrowserWindows(snapshot.Pid);
-        if (!SnapshotsEqual(snapshot, _jxa.Snapshot()))
+        if (snapshot is null || axWindows is null)
         {
             throw new ChromeMacException("Chrome changed during native UI validation");
         }
@@ -1106,8 +1147,24 @@ public sealed partial class ChromeMac : IChromeWindowReader, IChromeTabActions, 
         where T : class
     {
         var started = _time.GetTimestamp();
-        while ((found = query()) is null)
+        while (true)
         {
+            try
+            {
+                found = query();
+            }
+            catch (InvalidUiElementException)
+            {
+                // A dismissing menu or re-laying tab strip can invalidate a child element mid-walk (-25202); retry
+                // within the poll timeout rather than aborting mid-action.
+                found = null;
+            }
+
+            if (found is not null)
+            {
+                return true;
+            }
+
             var remaining = timeout - _time.GetElapsedTime(started);
             if (remaining <= TimeSpan.Zero)
             {
@@ -1116,8 +1173,6 @@ public sealed partial class ChromeMac : IChromeWindowReader, IChromeTabActions, 
 
             _sleep(remaining < PollInterval ? remaining : PollInterval);
         }
-
-        return true;
     }
 
     private static List<AxNode> Innermost(IEnumerable<AxNode> nodes)

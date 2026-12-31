@@ -27,7 +27,8 @@ public static class PrResolver
 
     private const string OpenFields =
         "pageInfo { hasNextPage endCursor } nodes { number headRefName baseRefName createdAt isCrossRepository "
-        + "mergeQueueEntry { position } labels(first: 20) { nodes { name } } "
+        + "mergeQueueEntry { position } stack { number baseRefName } stackEntry { position } "
+        + "labels(first: 20) { nodes { name } } "
         + "timelineItems(itemTypes: [LABELED_EVENT], last: 25) "
         + "{ nodes { ... on LabeledEvent { createdAt label { name } } } } }";
 
@@ -286,6 +287,8 @@ public static class PrResolver
             .ToDictionary(g => g.Key, g => g.Select(e => e.When).Order(StringComparer.Ordinal).Last(), StringComparer.Ordinal);
 
         var queue = JsonShape.OptionalObject(node, "mergeQueueEntry");
+        var stack = JsonShape.OptionalObject(node, "stack");
+        var stackEntry = JsonShape.OptionalObject(node, "stackEntry");
         return new OpenPr(
             JsonShape.Int(node, "number"),
             JsonShape.String(node, "headRefName"),
@@ -296,6 +299,9 @@ public static class PrResolver
         {
             Labels = labels,
             LabeledAt = labeledAt,
+            StackNumber = stack is null ? null : JsonShape.OptionalInt(stack, "number"),
+            StackPosition = stackEntry is null ? null : JsonShape.OptionalInt(stackEntry, "position"),
+            StackBase = (stack is null ? null : JsonShape.OptionalString(stack, "baseRefName")) ?? string.Empty,
         };
     }
 

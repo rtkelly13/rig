@@ -19,27 +19,45 @@ public static class PrChains
     }
 
     /// <summary>
-    /// PR X sits on PR Y when X's base is Y's head. One chain per bottom PR, walked breadth-first.
+    /// Native GitHub stacks first (ordered by stack position, bottom first), then branch chains where PR X sits on PR Y
+    /// when X's base is Y's head. One chain per bottom PR, walked breadth-first.
     /// </summary>
     /// <remarks>
-    /// A stack can branch (two PRs on one head), so members are ordered by depth, then number. A fork's PR is never a
-    /// base, since its head branch is not in this repository, and neither is a head two open PRs share, since which one
-    /// is below would be a guess.
+    /// A stack can branch (two PRs on one head), so branch-chained members are ordered by depth, then number. A fork's
+    /// PR is never a base, since its head branch is not in this repository, and neither is a head two open PRs share,
+    /// since which one is below would be a guess. PRs already grouped into a multi-member native GitHub stack are not
+    /// emitted a second time as a branch chain.
     /// </remarks>
     public static IReadOnlyList<Chain> Stacks(IEnumerable<OpenPr> openPrs)
     {
         var prs = openPrs.OrderBy(pr => pr.Number).ToList();
-        var headCounts = prs.Where(pr => !pr.CrossRepo).CountBy(pr => pr.Head, StringComparer.Ordinal)
+        var chains = new List<Chain>();
+        var nativeMembers = new HashSet<int>();
+        foreach (var group in prs.Where(pr => pr.StackNumber is not null).GroupBy(pr => pr.StackNumber!.Value).OrderBy(group => group.Key))
+        {
+            var ordered = group.OrderBy(pr => pr.StackPosition ?? int.MaxValue).ThenBy(pr => pr.Number).ToList();
+            if (ordered.Count < 2)
+            {
+                continue;
+            }
+
+            var stackBase = ordered.Select(pr => pr.StackBase).FirstOrDefault(name => name.Length > 0) ?? ordered[0].Base;
+            chains.Add(new Chain(ChainKind.Stack, stackBase, [.. ordered.Select(pr => pr.Number)]));
+            nativeMembers.UnionWith(ordered.Select(pr => pr.Number));
+        }
+
+        var remaining = nativeMembers.Count == 0 ? prs : [.. prs.Where(pr => !nativeMembers.Contains(pr.Number))];
+        var headCounts = remaining.Where(pr => !pr.CrossRepo).CountBy(pr => pr.Head, StringComparer.Ordinal)
             .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
         var byHead = new Dictionary<string, OpenPr>(StringComparer.Ordinal);
-        foreach (var pr in prs.Where(pr => !pr.CrossRepo && headCounts[pr.Head] == 1))
+        foreach (var pr in remaining.Where(pr => !pr.CrossRepo && headCounts[pr.Head] == 1))
         {
             byHead[pr.Head] = pr;
         }
 
         var children = new Dictionary<int, List<OpenPr>>();
         var roots = new List<OpenPr>();
-        foreach (var pr in prs)
+        foreach (var pr in remaining)
         {
             if (!byHead.TryGetValue(pr.Base, out var parent) || parent.Number == pr.Number)
             {
@@ -55,7 +73,6 @@ public static class PrChains
             }
         }
 
-        var chains = new List<Chain>();
         foreach (var root in roots)
         {
             var members = new List<int>();
