@@ -456,9 +456,9 @@
       }
     },
     {
-      "name": "anabranch",
-      "repo": "git@github.com:umbound/anabranch.git",
-      "description": "Keeps a fork as upstream plus a short stack of recorded changes, layered in waves (formerly Oxbow).",
+      "name": "oxbow",
+      "repo": "git@github.com:umbound/oxbow.git",
+      "description": "Keeps a fork as upstream plus a short stack of recorded changes, layered in waves.",
       "domain": "Developer Tooling & Quality",
       "stack": ".NET 10 / C#",
       "orca": {
