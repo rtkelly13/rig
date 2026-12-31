@@ -12,6 +12,11 @@ Rig manages only the ruleset it names (`Main Branch Governance Ruleset`). Any ot
 alone by `plan` and `enforce`, so a hand-made one survives every run: for example a `Frozen Branches` ruleset that
 blocks updates, force-pushes and deletion on a branch kept as a permanent record.
 
+By default the ruleset includes `deletion`, `non_fast_forward`, `required_linear_history`, and `pull_request`.
+Direct-push repos (such as state/interchange repos) can set `"require_pull_request": false` and/or
+`"require_linear_history": false` in their policy layer to omit those rules while keeping deletion and force-push
+protection on the base branch.
+
 ## Ruleset payloads must declare every parameter
 
 **GitHub fills in its own default for any rule parameter the payload omits.** An undeclared

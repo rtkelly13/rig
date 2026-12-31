@@ -514,10 +514,72 @@ public sealed class GovernanceResourcesTests : IDisposable
         var privateLive = new LiveRepoSettings("main", true, true, false, false, false, Private: true);
         Assert.Empty(RepoSettingsResource.Drift(desired, privateLive));
 
-        // Verify PATCH body format
+        // Verify PATCH body format omits undeclared feature flags
         var body = desired.Body();
         Assert.Contains("\"default_branch\":\"main\"", body, StringComparison.Ordinal);
         Assert.Contains("\"allow_squash_merge\":true", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("has_issues", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("has_pull_requests", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("has_wiki", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("has_projects", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("has_discussions", body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Repo_feature_flags_are_ignored_when_undeclared_and_enforced_when_set()
+    {
+        var desiredFeatures = new RepoSettings(
+            "main",
+            MergeSettings.Default with
+            {
+                AllowMergeCommit = true,
+                HasIssues = false,
+                HasPullRequests = false,
+                HasWiki = false,
+                HasProjects = false,
+                HasDiscussions = false,
+            });
+
+        var body = desiredFeatures.Body();
+        Assert.Contains("\"has_issues\":false", body, StringComparison.Ordinal);
+        Assert.Contains("\"has_pull_requests\":false", body, StringComparison.Ordinal);
+        Assert.Contains("\"has_wiki\":false", body, StringComparison.Ordinal);
+        Assert.Contains("\"has_projects\":false", body, StringComparison.Ordinal);
+        Assert.Contains("\"has_discussions\":false", body, StringComparison.Ordinal);
+
+        var liveAligned = new LiveRepoSettings(
+            "main",
+            DeleteBranchOnMerge: true,
+            AllowSquashMerge: true,
+            AllowMergeCommit: true,
+            AllowRebaseMerge: false,
+            AllowAutoMerge: true,
+            Private: false,
+            HasIssues: false,
+            HasPullRequests: false,
+            HasWiki: false,
+            HasProjects: false,
+            HasDiscussions: false);
+        Assert.Empty(RepoSettingsResource.Drift(desiredFeatures, liveAligned));
+
+        var liveDrifted = liveAligned with
+        {
+            HasIssues = true,
+            HasPullRequests = true,
+            HasWiki = true,
+            HasProjects = true,
+            HasDiscussions = true,
+        };
+        var drift = RepoSettingsResource.Drift(desiredFeatures, liveDrifted);
+        Assert.Contains("has_issues True -> False", drift);
+        Assert.Contains("has_pull_requests True -> False", drift);
+        Assert.Contains("has_wiki True -> False", drift);
+        Assert.Contains("has_projects True -> False", drift);
+        Assert.Contains("has_discussions True -> False", drift);
+
+        // Undeclared feature flags on desired do not report drift regardless of live values
+        var ungoverned = new RepoSettings("main", MergeSettings.Default with { AllowMergeCommit = true });
+        Assert.Empty(RepoSettingsResource.Drift(ungoverned, liveDrifted));
     }
 
     [Fact]
@@ -538,11 +600,21 @@ public sealed class GovernanceResourcesTests : IDisposable
             ["allow_rebase_merge"] = false,
             ["allow_auto_merge"] = true,
             ["private"] = false,
+            ["has_issues"] = false,
+            ["has_pull_requests"] = false,
+            ["has_wiki"] = false,
+            ["has_projects"] = true,
+            ["has_discussions"] = false,
         }.ToJsonString());
 
         var live = await resource.ReadAsync(api, target, Token);
         Assert.Equal("main", live.DefaultBranch);
         Assert.True(live.AllowSquashMerge);
+        Assert.False(live.HasIssues);
+        Assert.False(live.HasPullRequests);
+        Assert.False(live.HasWiki);
+        Assert.True(live.HasProjects);
+        Assert.False(live.HasDiscussions);
 
         // ApplyAsync with no Apply change returns empty
         var noChanges = await resource.ApplyAsync(api, target, desired, [new("repo-settings", "inspect", "detail", Kind: Change.Refused)], Token);

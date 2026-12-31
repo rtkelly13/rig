@@ -1,19 +1,29 @@
 namespace Rig.Core.Governance;
 
-/// <summary>The merge settings a repo carries on GitHub (<c>repo_settings</c>), set by one <c>PATCH repos/&lt;repo&gt;</c>.</summary>
+/// <summary>The merge and feature settings a repo carries on GitHub (<c>repo_settings</c>), set by one <c>PATCH repos/&lt;repo&gt;</c>.</summary>
 /// <param name="DeleteBranchOnMerge">Delete a PR's branch once it merges.</param>
 /// <param name="AllowSquashMerge">Allow squash merges.</param>
 /// <param name="AllowMergeCommit">Allow merge commits.</param>
 /// <param name="AllowRebaseMerge">Allow rebase merges.</param>
 /// <param name="AllowAutoMerge">Allow auto-merge.</param>
+/// <param name="HasIssues">Enable or disable GitHub Issues; null leaves it ungoverned.</param>
+/// <param name="HasPullRequests">Enable or disable GitHub Pull Requests; null leaves it ungoverned.</param>
+/// <param name="HasWiki">Enable or disable the GitHub Wiki; null leaves it ungoverned.</param>
+/// <param name="HasProjects">Enable or disable GitHub Projects; null leaves it ungoverned.</param>
+/// <param name="HasDiscussions">Enable or disable GitHub Discussions; null leaves it ungoverned.</param>
 public sealed record MergeSettings(
     bool DeleteBranchOnMerge = true,
     bool AllowSquashMerge = true,
     bool AllowMergeCommit = false,
     bool AllowRebaseMerge = false,
-    bool AllowAutoMerge = true)
+    bool AllowAutoMerge = true,
+    bool? HasIssues = null,
+    bool? HasPullRequests = null,
+    bool? HasWiki = null,
+    bool? HasProjects = null,
+    bool? HasDiscussions = null)
 {
-    /// <summary>Squash only, branches deleted on merge, auto-merge allowed.</summary>
+    /// <summary>Squash only, branches deleted on merge, auto-merge allowed; feature toggles ungoverned.</summary>
     public static MergeSettings Default { get; } = new();
 }
 
