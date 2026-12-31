@@ -1,7 +1,9 @@
 using System.Text.Json.Nodes;
 using Rig.Core.Estate;
+using Rig.Core.Orca;
 using Rig.Core.Processes;
 using Rig.Core.Reconciliation;
+using Rig.Core.Tests.Orca;
 
 namespace Rig.Core.Tests.Estate;
 
@@ -1116,6 +1118,81 @@ public sealed class ShelveTests : IDisposable
 
         return null;
     });
+
+    [Fact]
+    public async Task A_shelved_dirty_orca_worktree_is_removed_through_orca_with_force()
+    {
+        _ = await InitAsync();
+        var path = await _fx.AddWorktreeAsync("orca-dirty");
+        await ShelveFixture.MakeDirtyAsync(path);
+        var plan = await _fx.PlanAsync(path);
+        var fake = new FakeOrca();
+        var id = fake.AddWorktree(path, "orca-dirty");
+        var forceSeen = false;
+        fake.OnWorktreeRemove = (_, force) =>
+        {
+            forceSeen = force;
+            string[] args = force ? ["git", "worktree", "remove", "--force", path] : ["git", "worktree", "remove", path];
+            Assert.True(Repos.Proc.Run(new ProcRequest(args) { WorkingDirectory = Clone }).Ok);
+        };
+
+        var result = await _fx.Shelver(orca: fake.Runtime()).ApplyAsync(plan);
+
+        Assert.Equal("shelved", result.Outcome);
+        Assert.True(forceSeen);
+        Assert.Contains("worktree removed through Orca", result.Detail, StringComparison.Ordinal);
+        Assert.Equal([id], fake.Removed);
+        Assert.Empty(fake.Worktrees);
+        Assert.False(Directory.Exists(path));
+    }
+
+    [Fact]
+    public async Task A_shelved_orca_worktree_falls_back_to_git_and_prunes_orca_when_first_remove_stays_on_disk()
+    {
+        _ = await InitAsync();
+        var path = await _fx.AddWorktreeAsync("orca-fallback");
+        await ShelveFixture.MakeDirtyAsync(path);
+        var plan = await _fx.PlanAsync(path);
+        var fake = new FakeOrca();
+        var id = fake.AddWorktree(path, "orca-fallback");
+        _ = fake.Stuck.Add(id);
+
+        var result = await _fx.Shelver(orca: fake.Runtime()).ApplyAsync(plan);
+
+        Assert.Equal("shelved", result.Outcome);
+        Assert.False(Directory.Exists(path));
+        Assert.Equal(2, fake.Removed.Count);
+        Assert.Equal(id, fake.Removed[0]);
+        Assert.Equal(id, fake.Removed[1]);
+    }
+
+    [Fact]
+    public async Task A_shelved_worktree_escalates_when_orca_is_unreachable()
+    {
+        _ = await InitAsync();
+        var path = await _fx.AddWorktreeAsync("orca-down");
+        await ShelveFixture.MakeDirtyAsync(path);
+        var plan = await _fx.PlanAsync(path);
+        var down = new OrcaRuntime(FakeOrca.Transport, FakeOrca.Token, new FailingOrcaExchange());
+
+        _ = await Assert.ThrowsAsync<OrcaUnavailableException>(() => _fx.Shelver(orca: down).ApplyAsync(plan));
+        await AssertStillThereAsync(path);
+    }
+
+    private sealed class FailingOrcaExchange : IOrcaExchange
+    {
+        public async IAsyncEnumerable<string> ExchangeAsync(
+            OrcaTransport transport,
+            string request,
+            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken)
+        {
+            await Task.Yield();
+            throw new IOException("orca down");
+#pragma warning disable CS0162
+            yield break;
+#pragma warning restore CS0162
+        }
+    }
 
     private static async Task<string[]> StatusLinesAsync(string path)
     {

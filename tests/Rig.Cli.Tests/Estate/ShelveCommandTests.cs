@@ -1,10 +1,13 @@
 using System.CommandLine;
 using System.Text.Json.Nodes;
 using Rig.Cli.Estate;
+using Rig.Cli.Workspace;
 using Rig.Core.Estate;
+using Rig.Core.Orca;
 using Rig.Core.Processes;
 using Rig.Core.Tests.Estate;
 using Rig.Core.Tests.Fakes;
+using Rig.Core.Tests.Orca;
 using Rig.Core.Tests.Otel;
 
 namespace Rig.Cli.Tests.Estate;
@@ -528,6 +531,29 @@ public sealed class ShelveCommandTests : IDisposable
         Assert.Contains("matches 2 shelves", error, StringComparison.Ordinal);
         Assert.Equal(0, named);
         Assert.StartsWith("✓ shelved/someone/dirty → ", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Shelve_apply_escalates_when_orca_runtime_metadata_is_corrupt()
+    {
+        _ = await _fx.InitAsync();
+        var dirty = await _fx.AddWorktreeAsync("corrupt-orca");
+        await ShelveFixture.MakeDirtyAsync(dirty);
+        _ = Directory.CreateDirectory(Home);
+        var locations = new OrcaLocations(_ => null, Home, OrcaOs.Linux);
+        var metadata = locations.RuntimeMetadata(locations.EstateUserData());
+        _ = Directory.CreateDirectory(Path.GetDirectoryName(metadata)!);
+        await File.WriteAllTextAsync(metadata, "{not valid json", Token);
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        var orca = new OrcaHost(locations, new FakeOrca(), TextWriter.Null);
+        var command = new EstateCommand(new EstateHost(_fx.Root, Home, Clone), orca, new AnsweringProc(_answer), _github, _clock, _ => null, output, error);
+
+        var code = await new RootCommand { command.Build() }.Parse(["estate", "shelve", "--repo", Clone, "--idle", "0", "--apply"]).InvokeAsync(new InvocationConfiguration { Output = output, Error = error }, Token);
+
+        Assert.Equal(1, code);
+        Assert.StartsWith("✗ ", error.ToString(), StringComparison.Ordinal);
+        Assert.True(Directory.Exists(dirty));
     }
 
     // Real processes, unless the test answers a request itself.

@@ -105,14 +105,33 @@ public static class OrcaProjects
     public static async Task<IReadOnlyList<OrcaWorktree>> WorktreesAsync(this OrcaRuntime runtime, CancellationToken cancellationToken = default) =>
         Read(await Call(runtime, "worktree.list", new JsonObject(), cancellationToken).ConfigureAwait(false), "worktree.list", result => List(result, "worktrees", Worktree));
 
+    /// <summary>The default row cap passed to <c>worktree.ps</c> so large estates are not truncated at Orca's 200-row default.</summary>
+    public const int DefaultActivityLimit = 1000;
+
     /// <summary>Terminals and agents per worktree. Throws rather than answer from a truncated list.</summary>
     public static async Task<IReadOnlyList<OrcaActivity>> ActivityAsync(this OrcaRuntime runtime, CancellationToken cancellationToken = default)
     {
-        var result = await Call(runtime, "worktree.ps", new JsonObject(), cancellationToken).ConfigureAwait(false);
-        var (truncated, activity) = Read(result, "worktree.ps", reply => (OrcaJson.Bool(reply, "truncated"), List(reply, "worktrees", Activity)));
+        var (truncated, totalCount, activity) = await ReadActivityAsync(runtime, DefaultActivityLimit, cancellationToken).ConfigureAwait(false);
+        if (truncated == true && totalCount is > DefaultActivityLimit and <= int.MaxValue)
+        {
+            (truncated, _, activity) = await ReadActivityAsync(runtime, (int)totalCount.Value, cancellationToken).ConfigureAwait(false);
+        }
+
         return truncated == true
             ? throw new OrcaUnavailableException("Orca truncated worktree.ps; refusing to judge worktrees it did not report")
             : activity;
+    }
+
+    private static async Task<(bool? Truncated, long? TotalCount, IReadOnlyList<OrcaActivity> Activity)> ReadActivityAsync(
+        OrcaRuntime runtime,
+        int limit,
+        CancellationToken cancellationToken)
+    {
+        var result = await Call(runtime, "worktree.ps", new JsonObject { ["limit"] = limit }, cancellationToken).ConfigureAwait(false);
+        return Read(result, "worktree.ps", reply => (
+            OrcaJson.Bool(reply, "truncated"),
+            OrcaJson.Integer(reply, "totalCount"),
+            List(reply, "worktrees", Activity)));
     }
 
     /// <summary>
@@ -120,11 +139,26 @@ public static class OrcaProjects
     /// runs <c>git worktree remove</c> without force, so a dirty tree is refused, and deletes the branch unless git calls
     /// it unmerged. False means Orca accepted the request but has not finished it, so check <see cref="WorktreesAsync"/>.
     /// </summary>
-    public static async Task<bool> RemoveWorktreeAsync(this OrcaRuntime runtime, string worktreeId, CancellationToken cancellationToken = default) =>
-        Read(
-            await Call(runtime, "worktree.rm", new JsonObject { ["worktree"] = $"id:{worktreeId}" }, cancellationToken).ConfigureAwait(false),
+    public static Task<bool> RemoveWorktreeAsync(this OrcaRuntime runtime, string worktreeId, CancellationToken cancellationToken = default) =>
+        runtime.RemoveWorktreeAsync(worktreeId, force: false, cancellationToken);
+
+    /// <summary>
+    /// Removes a worktree through Orca; with <paramref name="force"/>, tells Orca to pass <c>--force</c> to
+    /// <c>git worktree remove</c> (for a dirty tree whose work has already been pushed to a shelf).
+    /// </summary>
+    public static async Task<bool> RemoveWorktreeAsync(this OrcaRuntime runtime, string worktreeId, bool force, CancellationToken cancellationToken = default)
+    {
+        var parameters = new JsonObject { ["worktree"] = $"id:{worktreeId}" };
+        if (force)
+        {
+            parameters["force"] = true;
+        }
+
+        return Read(
+            await Call(runtime, "worktree.rm", parameters, cancellationToken).ConfigureAwait(false),
             "worktree.rm",
             result => OrcaJson.Bool(result, "removed") ?? false);
+    }
 
     private static Task<JsonNode?> Call(OrcaRuntime runtime, string method, JsonObject? parameters, CancellationToken cancellationToken)
     {

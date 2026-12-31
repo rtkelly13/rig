@@ -18,6 +18,12 @@ internal static class Compiled
     public static readonly IReadOnlyList<TypeDefinition> CoreTypes = TypesIn(Core);
     public static readonly IReadOnlyList<TypeDefinition> CliTypes = TypesIn(Cli);
 
+    /// <summary>Every type in <see cref="Core"/>, including compiler-generated async state machines and closures.</summary>
+    public static readonly IReadOnlyList<TypeDefinition> CoreAllTypes = AllTypesIn(Core);
+
+    /// <summary>Every type in <see cref="Cli"/>, including compiler-generated async state machines and closures.</summary>
+    public static readonly IReadOnlyList<TypeDefinition> CliAllTypes = AllTypesIn(Cli);
+
     /// <summary>
     /// Core's types that reference anything in <paramref name="root"/>, each with what it references. A reference
     /// in a signature, a field, a method body or an attribute counts.
@@ -40,6 +46,12 @@ internal static class Compiled
     // assembly stays open for the life of the test process.
     private static List<TypeDefinition> TypesIn(System.Reflection.Assembly assembly) =>
         [.. Declared(AssemblyDefinition.ReadAssembly(assembly.Location).MainModule.Types)];
+
+    private static List<TypeDefinition> AllTypesIn(System.Reflection.Assembly assembly) =>
+        [.. AllNested(AssemblyDefinition.ReadAssembly(assembly.Location).MainModule.Types)];
+
+    private static IEnumerable<TypeDefinition> AllNested(IEnumerable<TypeDefinition> types) =>
+        types.SelectMany(type => AllNested(type.NestedTypes).Prepend(type));
 
     private static IEnumerable<TypeDefinition> Declared(IEnumerable<TypeDefinition> types) =>
         types.Where(type => !IsCompilerGenerated(type)).SelectMany(type => Declared(type.NestedTypes).Prepend(type));

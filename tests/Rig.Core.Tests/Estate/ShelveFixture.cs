@@ -1,4 +1,5 @@
 using Rig.Core.Estate;
+using Rig.Core.Orca;
 using Rig.Core.Processes;
 using Rig.Core.Roots;
 using Rig.Core.Tests.Otel;
@@ -76,10 +77,10 @@ internal sealed class ShelveFixture : IDisposable
     }
 
     /// <summary>A shelver over real git with a fixed clock and no ledger, unless given others.</summary>
-    public Shelver Shelver(IProc? proc = null, TimeProvider? clock = null, string? ledger = null)
+    public Shelver Shelver(IProc? proc = null, TimeProvider? clock = null, string? ledger = null, OrcaRuntime? orca = null)
     {
         var through = proc ?? Repos.Proc;
-        return new Shelver(new Git(through, Root), new TreeRemoval(through), clock ?? new ManualClock(Now), ledger);
+        return new Shelver(new Git(through, Root), new TreeRemoval(through), clock ?? new ManualClock(Now), ledger, orca);
     }
 
     /// <summary>A linked worktree on a new <paramref name="branch"/> under <c>.worktrees/</c>, pushed unless told not to.</summary>
