@@ -327,8 +327,36 @@ public sealed class TabTriageStore(string dbPath, TimeProvider? clock = null)
             markClosed.ExecuteNonQuery();
         }
 
+        // Detect previously recovered/discarded tabs that the user reopened in Chrome for self-improving rule telemetry.
+        var previouslyClosedTerminal = new Dictionary<string, string>(StringComparer.Ordinal);
+        using (var readReopen = connection.CreateCommand())
+        {
+            readReopen.Transaction = transaction;
+            readReopen.CommandText = "SELECT tab_key, disposition FROM tab_triage_items WHERE open_now = 0 AND disposition IN ('recovered', 'dropped')";
+            using var reader = readReopen.ExecuteReader();
+            while (reader.Read())
+            {
+                previouslyClosedTerminal[reader.GetString(0)] = reader.GetString(1);
+            }
+        }
+
         foreach (var tab in tabs)
         {
+            if (previouslyClosedTerminal.TryGetValue(tab.TabKey, out var priorDisposition))
+            {
+                using var reopenEvent = connection.CreateCommand();
+                reopenEvent.Transaction = transaction;
+                reopenEvent.CommandText = """
+                    INSERT INTO tab_triage_events(tab_key, at, action, note, source_key)
+                    VALUES ($key, $at, 'reopened', $note, $source_key)
+                    """;
+                reopenEvent.Parameters.AddWithValue("$key", tab.TabKey);
+                reopenEvent.Parameters.AddWithValue("$at", nowText);
+                reopenEvent.Parameters.AddWithValue("$note", $"Reopened after {priorDisposition}");
+                reopenEvent.Parameters.AddWithValue("$source_key", LocalMachine.NextEventKey(connection, transaction));
+                reopenEvent.ExecuteNonQuery();
+            }
+
             using var upsert = connection.CreateCommand();
             upsert.Transaction = transaction;
             upsert.CommandText = """
@@ -540,15 +568,16 @@ public sealed class TabTriageStore(string dbPath, TimeProvider? clock = null)
             "keep" or TabDispositions.Kept => TabDispositions.Kept,
             "snooze" or TabDispositions.Snoozed => TabDispositions.Snoozed,
             "vault_queue" or "vault_queue_and_close" or TabDispositions.VaultQueued => TabDispositions.VaultQueued,
-            "drop" or TabDispositions.Dropped => TabDispositions.Dropped,
+            "recover" or TabDispositions.Recovered => TabDispositions.Recovered,
+            "discard" or "discarded" or "drop" or TabDispositions.Dropped => TabDispositions.Dropped,
             "close" or TabDispositions.Closed => TabDispositions.Closed,
             "resume" or "resumed" => TabDispositions.Open,
             _ => throw new ArgumentException($"Unsupported tab triage action: {action}", nameof(action)),
         };
 
-        // Preserve vault_queued when a subsequent plain close closes the tab so queued exports never drop it.
-        var storedDisposition = eventAction == TabDispositions.Closed && existingDisposition == TabDispositions.VaultQueued
-            ? TabDispositions.VaultQueued
+        // Preserve vault_queued or recovered when a subsequent plain close closes the tab.
+        var storedDisposition = eventAction == TabDispositions.Closed && existingDisposition is TabDispositions.VaultQueued or TabDispositions.Recovered
+            ? existingDisposition
             : eventAction;
 
         var nextBucket = existingBucket;

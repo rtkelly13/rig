@@ -133,8 +133,8 @@ internal sealed class TriageCommand(ICliHandler<TriageCommand> handler)
         [CliCommand(Name = "list", Description = "List triaged Chrome tabs filtered by bucket or idle state.")]
         internal sealed class TabsListCommand(ICliHandler<TabsListCommand> handler)
         {
-            /// <summary>Filter bucket: all, auto_close, vault_candidate, review, protected, queued, or closed.</summary>
-            [CliOption(Name = "--bucket", Required = false, Description = "Filter bucket: all, auto_close, vault_candidate, review, protected, queued, or closed.")]
+            /// <summary>Filter bucket: all, auto_close, vault_candidate, review, protected, queued, recovered, or closed.</summary>
+            [CliOption(Name = "--bucket", Required = false, Description = "Filter bucket: all, auto_close, vault_candidate, review, protected, queued, recovered, or closed.")]
             public string Bucket { get; set; } = "all";
 
             /// <summary>Show only idle or discarded tabs.</summary>
@@ -254,6 +254,38 @@ internal sealed class TriageCommand(ICliHandler<TriageCommand> handler)
             public string? Vault { get; set; }
 
             /// <summary>Applies the structured Chrome tab triage plan.</summary>
+            public Task<int> RunAsync(CliContext context) => handler.HandleAsync(this, context);
+        }
+
+        /// <summary><c>rig triage tabs rules</c>: inspect URL triage rules and suggest or apply self-improving updates from triage history.</summary>
+        [CliCommand(Name = "rules", Description = "Inspect URL triage rules (Keep/Recover/Discard) and suggest or apply self-improving rule updates from history.")]
+        internal sealed class TabsRulesCommand(ICliHandler<TabsRulesCommand> handler)
+        {
+            /// <summary>Also suggest new or updated URL rules from triage history and reopened tabs.</summary>
+            [CliOption(Name = "--suggest", Required = false, Description = "Suggest new or updated URL rules from triage history and reopened tabs.")]
+            public bool Suggest { get; set; }
+
+            /// <summary>Apply suggested rules to the active rules config file.</summary>
+            [CliOption(Name = "--apply", Required = false, Description = "Merge suggested rules into the rules config file.")]
+            public bool Apply { get; set; }
+
+            /// <summary>Minimum supporting triage decisions required before suggesting a rule (default 2).</summary>
+            [CliOption(Name = "--min-evidence", Required = false, Description = "Minimum supporting decisions before suggesting a rule (default 2).")]
+            public int MinEvidence { get; set; } = 2;
+
+            /// <summary>Override path to chrome-tab-triage.json.</summary>
+            [CliOption(Name = "--config", Required = false, Description = "Override path to chrome-tab-triage.json.")]
+            public string? ConfigPath { get; set; }
+
+            /// <summary>Emit machine-readable JSON.</summary>
+            [CliOption(Name = "--json", Required = false, Description = "Emit machine-readable JSON.")]
+            public bool Json { get; set; }
+
+            /// <summary>Rig SQLite database override.</summary>
+            [CliOption(Name = "--db", Required = false, Description = "Rig SQLite database override.")]
+            public string? Database { get; set; }
+
+            /// <summary>Inspects, suggests, or applies URL triage rules.</summary>
             public Task<int> RunAsync(CliContext context) => handler.HandleAsync(this, context);
         }
     }

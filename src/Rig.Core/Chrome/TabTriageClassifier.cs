@@ -36,7 +36,10 @@ public static class TabDispositions
     /// <summary>Queued for promotion into the Obsidian vault via the capture ledger.</summary>
     public const string VaultQueued = "vault_queued";
 
-    /// <summary>Explicitly dropped as not worth keeping or vaulting.</summary>
+    /// <summary>Closed in Chrome and ingested into rig as recoverable for later lookup.</summary>
+    public const string Recovered = "recovered";
+
+    /// <summary>Explicitly dropped/discarded as not worth keeping or recovering.</summary>
     public const string Dropped = "dropped";
 
     /// <summary>Closed in Chrome.</summary>
@@ -92,6 +95,7 @@ public sealed record TabPriorState(
 /// <param name="VisitsByProfile">Per profile key (or directory), normalized URL to Chrome History visit info.</param>
 /// <param name="BookmarksByProfile">Per profile key (or directory), normalized URL to bookmark folder path.</param>
 /// <param name="PriorByKey">Prior persisted observations keyed by <see cref="TriagedTab.TabKey"/>.</param>
+/// <param name="Rules">Optional configured URL rules (<c>config/chrome-tab-triage.json</c>) for Keep/Recover/Discard.</param>
 public sealed record TabTriageContext(
     DateTimeOffset Now,
     int IdleMinutesThreshold = 60,
@@ -100,7 +104,8 @@ public sealed record TabTriageContext(
     IReadOnlySet<string>? TrackedGitHubUrls = null,
     IReadOnlyDictionary<string, IReadOnlyDictionary<string, ChromeVisit>>? VisitsByProfile = null,
     IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>>? BookmarksByProfile = null,
-    IReadOnlyDictionary<string, TabPriorState>? PriorByKey = null);
+    IReadOnlyDictionary<string, TabPriorState>? PriorByKey = null,
+    TabTriageRules? Rules = null);
 
 /// <summary>One triaged Chrome tab with classification, open/idle age, recoverability, and vault signals.</summary>
 [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1054", Justification = "Chrome tab URLs may be empty, internal, or non-URI strings preserved verbatim.")]
@@ -409,6 +414,7 @@ public static partial class TabTriageClassifier
         }
 
         var keyCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+        var claimedKeepSingle = new HashSet<(string Profile, string Host)>();
         var triaged = new List<TriagedTab>();
         var autoCloses = new List<TabTriageClose>();
 
@@ -491,6 +497,15 @@ public static partial class TabTriageClassifier
                 }
 
                 var userDecision = prior?.UserDecision;
+                var keepSingleHost = Uri.TryCreate(rawUrl, UriKind.Absolute, out var parsedForRule)
+                    && parsedForRule.Scheme is "http" or "https"
+                    ? context.Rules?.MatchKeepSingleHost(parsedForRule)
+                    : null;
+                var isClaimedKeepSingle = keepSingleHost is not null && claimedKeepSingle.Add((profile, keepSingleHost));
+                var matchedRule = Uri.TryCreate(rawUrl, UriKind.Absolute, out var ruleUri) && ruleUri.Scheme is "http" or "https"
+                    ? context.Rules?.Match(ruleUri)
+                    : null;
+
                 var (bucket, category, disposition, reason, suggestedFolder, score, keeper) = ClassifyOne(
                     tab,
                     window,
@@ -508,6 +523,8 @@ public static partial class TabTriageClassifier
                     threshold,
                     context.IncludeStaleReview,
                     userDecision,
+                    isClaimedKeepSingle ? keepSingleHost : null,
+                    matchedRule,
                     signals);
 
                 var effectiveFolder = !string.IsNullOrWhiteSpace(prior?.SuggestedFolder)
@@ -770,6 +787,8 @@ public static partial class TabTriageClassifier
         int threshold,
         bool includeStaleReview,
         string? userDecision,
+        string? keepSingleHost,
+        TabTriageRule? matchedRule,
         List<string> signals)
     {
         var disposition = userDecision ?? TabDispositions.Open;
@@ -807,6 +826,13 @@ public static partial class TabTriageClassifier
             return (TabBuckets.Review, "user-override", userDecision, note, null, 20, null);
         }
 
+        // 2b. Configured single-tab-per-profile keeps (for example a single Gmail or Calendar tab).
+        if (keepSingleHost is not null)
+        {
+            signals.Add($"rule: keep single ({keepSingleHost})");
+            return (TabBuckets.Protected, "rule-keep-single", disposition, $"Configured single keep ({keepSingleHost})", null, 95, null);
+        }
+
         // 3. Immediate easy closes: merged/closed/superseded PRs, exact duplicates, blank/new-tab/auth/404 pages.
         if (immediateClose.Category is not null)
         {
@@ -826,6 +852,48 @@ public static partial class TabTriageClassifier
         if (IsEphemeralAuthOrError(uri, tab.Title))
         {
             return (TabBuckets.AutoClose, "ephemeral", disposition, "Sign-in, redirect, or error page", null, -8, null);
+        }
+
+        // 3b. Configured URL triage rules (Keep / Recover / Discard) with staleness awareness.
+        var ruleKeepExpired = false;
+        if (matchedRule is not null)
+        {
+            var ruleReason = string.IsNullOrWhiteSpace(matchedRule.Reason)
+                ? $"Rule {matchedRule.Disposition} ({matchedRule.Pattern})"
+                : matchedRule.Reason;
+            switch (matchedRule.Disposition)
+            {
+                case TabRuleDispositions.Keep:
+                    if (matchedRule.MaxIdleMinutes is null || idleMinutes < matchedRule.MaxIdleMinutes.Value)
+                    {
+                        signals.Add($"rule: keep ({matchedRule.Pattern})");
+                        return (TabBuckets.Review, "rule-keep", disposition, ruleReason, null, 15, null);
+                    }
+
+                    ruleKeepExpired = true;
+                    signals.Add($"keep rule expired ({FormatDuration(idleMinutes)} >= {FormatDuration(matchedRule.MaxIdleMinutes.Value)})");
+                    break;
+
+                case TabRuleDispositions.Recover:
+                    signals.Add($"rule: recover ({matchedRule.Pattern})");
+                    if (isIdle)
+                    {
+                        var timing = chromeReportsLoaded && !tab.Loaded ? "discarded by Chrome" : $"idle {FormatDuration(idleMinutes)}";
+                        return (TabBuckets.AutoClose, "rule-recover", disposition, $"{ruleReason} ({timing})", null, -6, null);
+                    }
+
+                    return (TabBuckets.Review, "rule-recover", disposition, $"{ruleReason} (recoverable once idle {FormatDuration(threshold)})", null, -2, null);
+
+                case TabRuleDispositions.Discard:
+                    signals.Add($"rule: discard ({matchedRule.Pattern})");
+                    if (isIdle)
+                    {
+                        var timing = chromeReportsLoaded && !tab.Loaded ? "discarded by Chrome" : $"idle {FormatDuration(idleMinutes)}";
+                        return (TabBuckets.AutoClose, "rule-discard", disposition, $"{ruleReason} ({timing})", null, -7, null);
+                    }
+
+                    return (TabBuckets.Review, "rule-discard", disposition, $"{ruleReason} (discard once idle {FormatDuration(threshold)})", null, -3, null);
+            }
         }
 
         // 4. Recoverable tabs: auto-close once idle >= threshold (or discarded), otherwise surface as recoverable review.
@@ -857,8 +925,8 @@ public static partial class TabTriageClassifier
             }
         }
 
-        // 6. Optional stale-review cleanup when explicitly enabled by the user (never touches localhost or protected).
-        if (includeStaleReview && isIdle && !isLocalDev && userDecision != TabDispositions.VaultQueued)
+        // 6. Optional stale-review cleanup when explicitly enabled by the user (includes expired keep-rule localhost tabs).
+        if (includeStaleReview && isIdle && (!isLocalDev || ruleKeepExpired) && userDecision != TabDispositions.VaultQueued)
         {
             var timing = chromeReportsLoaded && !tab.Loaded ? "discarded by Chrome" : $"idle {FormatDuration(idleMinutes)}";
             return (TabBuckets.AutoClose, "stale-idle", disposition, $"Idle tab ({timing})", null, -4, null);

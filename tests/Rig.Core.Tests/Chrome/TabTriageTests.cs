@@ -1614,4 +1614,149 @@ public sealed class TabTriageTests : IDisposable
         Assert.Equal(0, navRes.ClosedCount);
         Assert.NotEmpty(navRes.CloseErrors);
     }
+
+    [Fact]
+    public void Rules_keep_single_gmail_and_classify_keep_recover_discard_with_staleness()
+    {
+        var now = new DateTimeOffset(2026, 12, 31, 12, 0, 0, TimeSpan.Zero);
+        var rules = TabTriageRules.Packaged();
+        var browser = new TabBrowser();
+        browser.Window(
+            new TabSpec("Inbox - Gmail", Loaded: false, Url: "https://mail.google.com/mail/u/1/#inbox"),
+            new TabSpec("Inbox 2 - Gmail", Loaded: false, Url: "https://mail.google.com/mail/u/2/#inbox"),
+            new TabSpec("Fix PR · Pull Request #10 · rtkelly13/rig", Loaded: false, Url: "https://github.com/rtkelly13/rig/pull/10"),
+            new TabSpec("TMView", Loaded: false, Url: "https://www.tmdn.org/tmview/#/results"),
+            new TabSpec("Fresh Dev", Loaded: true, Url: "http://127.0.0.1:8090/ops/explore"),
+            new TabSpec("Stale Dev", Loaded: false, Url: "http://127.0.0.1:5174/"));
+
+        var visits = new Dictionary<string, IReadOnlyDictionary<string, ChromeVisit>>(StringComparer.Ordinal)
+        {
+            ["Default"] = new Dictionary<string, ChromeVisit>(StringComparer.Ordinal)
+            {
+                ["https://mail.google.com/mail/u/1/#inbox"] = new(now.AddDays(-5), 10),
+                ["https://mail.google.com/mail/u/2/#inbox"] = new(now.AddDays(-5), 1),
+                ["https://github.com/rtkelly13/rig/pull/10"] = new(now.AddDays(-3), 2),
+                ["https://tmdn.org/tmview/#/results"] = new(now.AddDays(-4), 1),
+                ["http://127.0.0.1:8090/ops/explore"] = new(now.AddHours(-2), 5),
+                ["http://127.0.0.1:5174"] = new(now.AddDays(-5), 2),
+            },
+        };
+
+        var win = browser.Windows[0] with { ProfileDir = "Default" };
+        var plan = TabTriageClassifier.Classify(
+            [win],
+            Resolution.Empty,
+            new TabTriageContext(
+                Now: now,
+                IdleMinutesThreshold: 60,
+                IncludeStaleReview: true,
+                VisitsByProfile: visits,
+                Rules: rules));
+
+        var gmail1 = plan.Tabs.Single(t => t.Title == "Inbox - Gmail");
+        var gmail2 = plan.Tabs.Single(t => t.Title == "Inbox 2 - Gmail");
+        var pr = plan.Tabs.Single(t => t.Url.Contains("/pull/10", StringComparison.Ordinal));
+        var tmview = plan.Tabs.Single(t => t.Title == "TMView");
+        var freshDev = plan.Tabs.Single(t => t.Title == "Fresh Dev");
+        var staleDev = plan.Tabs.Single(t => t.Title == "Stale Dev");
+
+        // First Gmail tab is protected as single-per-profile keep; second Gmail falls through to normal rule.
+        Assert.Equal(TabBuckets.Protected, gmail1.Bucket);
+        Assert.Equal("rule-keep-single", gmail1.Category);
+        Assert.Equal(TabBuckets.Review, gmail2.Bucket);
+        Assert.Equal("rule-keep", gmail2.Category);
+
+        // Stale PR matches recover rule; stale TMView matches discard rule.
+        Assert.Equal(TabBuckets.AutoClose, pr.Bucket);
+        Assert.Equal("rule-recover", pr.Category);
+        Assert.Equal(TabBuckets.AutoClose, tmview.Bucket);
+        Assert.Equal("rule-discard", tmview.Category);
+
+        // Fresh localhost stays kept within max_idle_minutes; stale localhost expires into stale-idle.
+        Assert.Equal(TabBuckets.Review, freshDev.Bucket);
+        Assert.Equal("rule-keep", freshDev.Category);
+        Assert.Equal(TabBuckets.AutoClose, staleDev.Bucket);
+        Assert.Equal("stale-idle", staleDev.Category);
+
+        var doc = TabTriagePlanCodec.FromClassified(plan, now, 60);
+        Assert.Equal(TabPlanActions.Recover, doc.Actions.Single(a => a.Url == pr.Url).Action);
+        Assert.Equal(TabPlanActions.Discard, doc.Actions.Single(a => a.Url == tmview.Url).Action);
+        Assert.Equal(TabPlanActions.Recover, doc.Actions.Single(a => a.Url == staleDev.Url).Action);
+    }
+
+    [Fact]
+    public async Task Apply_recover_and_discard_record_dispositions_and_learner_suggests_rules_including_reopens()
+    {
+        var clock = new ManualClock(new DateTimeOffset(2026, 12, 31, 12, 0, 0, TimeSpan.Zero));
+        var dbPath = Path.Join(_temp.Path, "rig-learn.db");
+        var store = new TabTriageStore(dbPath, clock);
+        var actions = new FakeChromeTabActions();
+        var browser = new TabBrowser();
+        browser.Window(
+            new TabSpec("Lookup 1", Loaded: true, Url: "https://ephemeral.example.org/a"),
+            new TabSpec("Lookup 2", Loaded: true, Url: "https://ephemeral.example.org/b"),
+            new TabSpec("Ref 1", Loaded: true, Url: "https://reference.example.org/1"),
+            new TabSpec("Ref 2", Loaded: true, Url: "https://reference.example.org/2"),
+            new TabSpec("Squarespace", Loaded: true, Url: "https://account.squarespace.com/domains"));
+        var liveWindows = new List<ChromeWindow>(browser.Windows);
+
+        var rules = TabTriageRules.Packaged();
+        var service = new TabTriageService(
+            store,
+            new TabTriagePorts(
+                () => new ChromeSession(
+                    () => liveWindows,
+                    actions,
+                    new FakeChromeGroupActions(),
+                    new FakeChromeSavedGroupActions(),
+                    new NoChromeDesktops(),
+                    () => 1000,
+                    new FakePresence(),
+                    static (_, _) => new Dictionary<string, string>()),
+                null,
+                () => TabVaultContext.Empty,
+                static (_, _) => new Dictionary<string, ChromeVisit>(),
+                static _ => new Dictionary<string, string>(),
+                Path.Join(_temp.Path, "learn.tsv"),
+                clock,
+                Path.Join(_temp.Path, "learn.json"),
+                () => rules));
+
+        _ = await service.RefreshAsync(new TabTriageOptions(GitHub: false), cancellationToken: TestContext.Current.CancellationToken);
+
+        var applyPlan = TabTriagePlanCodec.Parse("""
+            [
+              {"url":"https://ephemeral.example.org/a","action":"discard","note":"stale lookup"},
+              {"url":"https://ephemeral.example.org/b","action":"discard","note":"stale lookup"},
+              {"url":"https://reference.example.org/1","action":"recover","note":"might need later"},
+              {"url":"https://reference.example.org/2","action":"recover","note":"might need later"},
+              {"url":"https://account.squarespace.com/domains","action":"discard","note":"one-off"}
+            ]
+            """);
+        var applied = await service.ApplyPlanAsync(applyPlan, dryRun: false, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Equal(5, applied.Closed);
+        Assert.Equal(0, applied.Failed);
+
+        var afterApply = store.ReadSnapshot();
+        Assert.Equal(2, afterApply.Tabs.Count(t => t.Disposition == TabDispositions.Recovered));
+        Assert.Equal(3, afterApply.Tabs.Count(t => t.Disposition == TabDispositions.Dropped));
+
+        // Simulate the user reopening the discarded Squarespace tab -> SaveSnapshot logs a `reopened` event!
+        clock.Advance(TimeSpan.FromHours(1));
+        liveWindows = [browser.Windows[0] with { Tabs = [browser.Windows[0].Tabs[4]] }];
+        _ = await service.RefreshAsync(new TabTriageOptions(GitHub: false), cancellationToken: TestContext.Current.CancellationToken);
+
+        var suggestions = service.SuggestRules(minEvidence: 2);
+        Assert.Contains(suggestions, s => s.Pattern == "ephemeral.example.org" && s.ProposedDisposition == TabRuleDispositions.Discard);
+        Assert.Contains(suggestions, s => s.Pattern == "reference.example.org" && s.ProposedDisposition == TabRuleDispositions.Recover);
+        Assert.Contains(suggestions, s => s.Pattern == "account.squarespace.com" && s.ProposedDisposition == TabRuleDispositions.Recover && s.CurrentDisposition == TabRuleDispositions.Discard);
+
+        // Verify Merge + Save + Load round-trip cleanly.
+        var rulesPath = Path.Join(_temp.Path, "chrome-tab-triage.json");
+        var merged = rules.Merge(suggestions.Select(s => new TabTriageRule(s.Pattern, s.ProposedDisposition, Reason: s.Evidence)));
+        merged.Save(rulesPath);
+        var reloaded = TabTriageRules.Load(rulesPath);
+        Assert.Equal(TabRuleDispositions.Discard, reloaded.Match(new Uri("https://ephemeral.example.org/c"))?.Disposition);
+        Assert.Equal(TabRuleDispositions.Recover, reloaded.Match(new Uri("https://account.squarespace.com/domains"))?.Disposition);
+    }
 }

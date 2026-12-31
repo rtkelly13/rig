@@ -338,7 +338,11 @@ internal static class Program
                             Rig.Core.Chrome.ChromeHistory.ProfileFilePath(Environment.GetEnvironmentVariable, home, profileDir, "Bookmarks")),
                         Path.Join(triageDir, "chrome-vault-candidates.tsv"),
                         TimeProvider.System,
-                        FeedPath: tabFeedPath);
+                        FeedPath: tabFeedPath,
+                        ReadRules: () => layout.Overlay(Rig.Core.Chrome.TabTriageRules.ConfigName) is { } rulesOverlay && File.Exists(rulesOverlay)
+                            ? Rig.Core.Chrome.TabTriageRules.Load(rulesOverlay)
+                            : Rig.Core.Chrome.TabTriageRules.Default(checkout),
+                        DefaultRulesPath: layout.Overlay(Rig.Core.Chrome.TabTriageRules.ConfigName) ?? Path.Join(checkout, "config", Rig.Core.Chrome.TabTriageRules.ConfigName));
                     return TriageHandler.Build(
                         new TriageHost(Path.Join(AppData.Current(), "rig.db"), Path.Join(triageDir, "queue.md"), registry, tabHost),
                         new QueueGitHub(github, () => layout.Overlay(ManagedProjects.FileName)),
