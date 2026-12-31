@@ -83,6 +83,27 @@
    "feature": null
   },
   {
+   "name": "chrome-triage-sync",
+   "description": "Sync open Chrome tabs and observation timestamps into rig.db for staleness tracking.",
+   "argv": [
+    "/rig/.venv/bin/rig",
+    "triage",
+    "tabs",
+    "refresh",
+    "--no-github",
+    "--skip-empty"
+   ],
+   "triggers": [
+    "tick"
+   ],
+   "cadence": "every-run",
+   "timeout_minutes": 2,
+   "requires": [],
+   "idle_minutes": 0,
+   "retry_exit_codes": [],
+   "feature": null
+  },
+  {
    "name": "align",
    "description": "Put open plan windows back on their desktop and slot, launching nothing.",
    "argv": [
@@ -379,6 +400,7 @@
   "restore",
   "chrome-relieve",
   "chrome-organise",
+  "chrome-triage-sync",
   "align",
   "estate-sync",
   "estate-risk",

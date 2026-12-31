@@ -1614,4 +1614,61 @@ public sealed class TabTriageTests : IDisposable
         Assert.Equal(0, navRes.ClosedCount);
         Assert.NotEmpty(navRes.CloseErrors);
     }
+
+    [Fact]
+    public async Task Refresh_with_skip_when_no_windows_preserves_saved_snapshot_when_chrome_has_no_windows()
+    {
+        var clock = new ManualClock(new DateTimeOffset(2026, 12, 23, 8, 0, 0, TimeSpan.Zero));
+        var dbPath = Path.Join(_temp.Path, "rig-skip-empty.db");
+        var ledgerPath = Path.Join(_temp.Path, "temp", "triage", "skip-empty.tsv");
+        var browser = new TabBrowser();
+        browser.Window(
+            new TabSpec("Open PR #42", Loaded: true, Mb: 90, Url: "https://github.com/rtkelly13/rig/pull/42"));
+        var liveWindows = browser.Windows.ToList();
+
+        var session = new ChromeSession(
+            () => liveWindows,
+            new FakeChromeTabActions(),
+            new FakeChromeGroupActions(),
+            new FakeChromeSavedGroupActions(),
+            new NoChromeDesktops(),
+            () => 1000,
+            new FakePresence(),
+            static (_, _) => new Dictionary<string, string>());
+
+        var store = new TabTriageStore(dbPath, clock);
+        var service = new TabTriageService(
+            store,
+            new TabTriagePorts(
+                () => session,
+                null,
+                () => TabVaultContext.Empty,
+                static (_, _) => new Dictionary<string, ChromeVisit>(),
+                static _ => new Dictionary<string, string>(),
+                ledgerPath,
+                clock));
+
+        var initial = await service.RefreshAsync(new TabTriageOptions(GitHub: false), TestContext.Current.CancellationToken);
+        Assert.Single(initial.Tabs);
+        var firstSeen = initial.Tabs[0].FirstSeenAt;
+
+        // Chrome closes (0 windows): scheduled tick with SkipWhenNoWindows leaves the saved snapshot untouched.
+        liveWindows.Clear();
+        clock.Advance(TimeSpan.FromMinutes(30));
+        var skipped = await service.RefreshAsync(
+            new TabTriageOptions(GitHub: false, SkipWhenNoWindows: true),
+            TestContext.Current.CancellationToken);
+        Assert.Single(skipped.Tabs);
+        Assert.True(skipped.Tabs[0].OpenNow);
+        Assert.Equal(firstSeen, skipped.Tabs[0].FirstSeenAt);
+
+        // Without SkipWhenNoWindows, an empty Chrome read marks previously open tabs closed.
+        var cleared = await service.RefreshAsync(
+            new TabTriageOptions(GitHub: false, SkipWhenNoWindows: false),
+            TestContext.Current.CancellationToken);
+        Assert.Equal(0, cleared.Summary.OpenTabs);
+        var clearedTab = Assert.Single(cleared.Tabs);
+        Assert.False(clearedTab.OpenNow);
+        Assert.Equal(TabDispositions.Closed, clearedTab.Disposition);
+    }
 }

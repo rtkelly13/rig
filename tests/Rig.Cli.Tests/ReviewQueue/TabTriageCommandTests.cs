@@ -68,6 +68,12 @@ public sealed class TabTriageCommandTests : IDisposable
         Assert.Equal(0, await Run("triage", "tabs", "list", "--bucket", "vault", "--json"));
         var list = JsonNode.Parse(_output.ToString())!;
         Assert.Single(list["tabs"]!.AsArray());
+
+        // --skip-empty keeps the saved snapshot intact when Chrome has no open windows.
+        _windows.Clear();
+        Assert.Equal(0, await Run("triage", "tabs", "refresh", "--no-github", "--skip-empty", "--json"));
+        var skipped = JsonNode.Parse(_output.ToString())!;
+        Assert.Equal(2, (int?)skipped["summary"]!["open_tabs"]);
     }
 
     [Fact]

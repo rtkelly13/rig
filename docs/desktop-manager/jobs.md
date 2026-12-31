@@ -119,6 +119,7 @@ A run takes its jobs in registry order, one at a time:
 | `claude-sessions` | logon | every run, flag `claude-session-restore` | `claude-sessions startup`: resume sessions the shutdown cut off, start `claude` in the deferred terminals |
 | `chrome-relieve` | tick | every run | `chrome-tabs relieve --unattended`: close the lowest-tier tabs when free memory is at or below 20%, back to 30% (macOS; a no-op elsewhere) |
 | `chrome-organise` | tick | every run | `chrome-tabs organise --unattended`, waiting up to 10 minutes for an idle machine |
+| `chrome-triage-sync` | tick | every run | `triage tabs refresh --no-github --skip-empty`: sync open Chrome tabs and observation timestamps into `rig.db` for staleness tracking |
 | `align` | tick | every run, idle 3 min | `workspace align`: put open plan windows back on their desktop and slot, launching nothing |
 | `estate-sync` | logon, tick | daily | `estate sync`: fetch and prune every clone under the code root (`C:\code`: personal, the org and work folders, external) |
 | `estate-risk` | logon, tick | daily | `estate risk`: report uncommitted or unpushed work across the code root |
