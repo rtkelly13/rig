@@ -57,6 +57,7 @@ the app moves, its tabs stay ungrouped.
 | design-system | 8100–8109 | 8100 Storybook, 8101 site dev, 8102 site start, 8103 Playwright Storybook, 8104 serve-deploy (rtkelly-labs/design-system#435) |
 | blog | 8110–8119 | 8110 `next dev`, 8111 Storybook, 8112 `next start` and Playwright, 8113 docker-compose (rtkelly13/blog#190) |
 | docs | 8120–8129 | 8120 `next dev`, 8121 `next start` (rtkelly-labs/docs#11) |
+| design-system (`apps/samples`) | 8130–8139 | 8130 blind A/B judge, 8131 samples dev, 8132 samples start, 8133–8138 ref variants. Formerly rtkelly-labs/design-system-samples, folded in by rtkelly-labs/design-system#517 (ADR 0013). `managed-projects.json` holds one range per project, so tabs on these ports stay ungrouped until it can hold a second. |
 
 Blog and design-system Storybooks both used 6006, and blog and docs both used
 3000, so those ports can name no repo and stay unclaimed.
