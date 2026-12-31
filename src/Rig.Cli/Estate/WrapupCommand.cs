@@ -46,7 +46,7 @@ internal sealed partial class WrapupCommand(EstateHost host, Git git, IProc proc
     /// <summary>The <c>wrapup</c> subcommand with its <c>report</c>.</summary>
     public Command Build()
     {
-        var personal = new Option<bool>("--personal") { Description = "Personal and org repos (personal/, rtkelly-labs/, Resultful/)" };
+        var personal = new Option<bool>("--personal") { Description = "Personal and org repos (personal/, umbound/, rtkelly-labs/, Resultful/)" };
         var work = new Option<bool>("--work") { Description = "Work repos: the work_dirs in ~/.workspace/config.json" };
         var repo = new Option<string[]>("--repo", "-r") { Description = "Orca repo name; repeatable" };
         var all = new Option<bool>("--all") { Description = "Every repo in the chosen scope" };

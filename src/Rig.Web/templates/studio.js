@@ -160,6 +160,7 @@
     if (proj.enabled === false) return 'Archive';
     const group = (proj.orca_group || '').trim();
     if (!group) return 'Core Tooling';
+    if (group.startsWith('umbound')) return 'umbound';
     if (group.startsWith('rtkelly-labs')) return 'rtkelly-labs';
     if (group.startsWith('Resultful')) return 'Resultful';
     if (group.startsWith('personal/knowledge')) return 'personal / knowledge';

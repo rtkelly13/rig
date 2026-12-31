@@ -44,7 +44,7 @@ DELIVERABLE: Write a crisp, cited, unslopped morning brief covering these 6 sect
 - List every newly proposed paused source (with detected `machine_url` feed and rationale) so the owner can Enable or Delete (tombstone) them in `/ops/explore`.
 
 4. ESTATE QUEUE & WAITING_ON SNAPSHOT (local + GitHub read-only)
-- Inspect open PRs across rtkelly13/rig, rtkelly-labs/*, and rtkelly13/obsidian-vault via read-only gh commands.
+- Inspect open PRs across rtkelly13/rig, umbound/*, rtkelly-labs/*, and rtkelly13/obsidian-vault via read-only gh commands.
 - Classify open PRs by waiting_on (human = design/intent/approval, agent = rebase/CI/CodeRabbit/Codex comments, infra = queue/flake), age, and overlapping/stackable pairs.
 - Read-only check of `bd ready` in `/home/ryank/Work/rtkelly-labs/estate-memory`.
 - Name the Top 5 highest-leverage morning moves (facts only, no actions).

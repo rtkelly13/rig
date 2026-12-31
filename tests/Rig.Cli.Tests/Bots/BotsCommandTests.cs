@@ -174,7 +174,7 @@ public sealed class BotsCommandTests : IDisposable
     public async Task Run_dry_run_validates_and_plans_without_mutating_github_or_running_containers()
     {
         var snapshot = new ShepherdPullRequestSnapshot(
-            new PullRequestTarget("rtkelly-labs/Diffra", 42, "feat/x"),
+            new PullRequestTarget("umbound/Diffra", 42, "feat/x"),
             "sha1",
             "main",
             false,
@@ -191,7 +191,7 @@ public sealed class BotsCommandTests : IDisposable
             "run",
             "shepherd",
             "--target",
-            "rtkelly-labs/Diffra@pr/42",
+            "umbound/Diffra@pr/42",
             "--dry-run",
             "--json");
 
@@ -208,7 +208,7 @@ public sealed class BotsCommandTests : IDisposable
     public async Task Run_executes_shepherd_pass_and_handles_invalid_target()
     {
         var snapshot = new ShepherdPullRequestSnapshot(
-            new PullRequestTarget("rtkelly-labs/Diffra", 42, "feat/x"),
+            new PullRequestTarget("umbound/Diffra", 42, "feat/x"),
             "sha1",
             "main",
             false,
@@ -226,7 +226,7 @@ public sealed class BotsCommandTests : IDisposable
             "run",
             "shepherd",
             "--target",
-            "rtkelly-labs/Diffra@pr/42");
+            "umbound/Diffra@pr/42");
 
         Assert.Equal(0, code);
         Assert.Equal(string.Empty, stderr);

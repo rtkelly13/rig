@@ -125,6 +125,7 @@ public sealed class GovernanceCommandTests : IDisposable
     {
         _ = _proc.Answer(Listing(("rtkelly13/docs", false), ("rtkelly13/old", true)), "gh", "repo", "list", "rtkelly13");
         _ = _proc.Answer(Listing(), "gh", "repo", "list", "rtkelly-labs");
+        _ = _proc.Answer(Listing(), "gh", "repo", "list", "umbound");
         _ = _proc.Answer(TreeOf("CLAUDE.md"), "gh", "api");
 
         var (code, output) = await RunAsync(_root.Path, "--remote");
@@ -142,6 +143,7 @@ public sealed class GovernanceCommandTests : IDisposable
     {
         _ = _proc.Answer(Listing(("rtkelly13/old", true)), "gh", "repo", "list", "rtkelly13");
         _ = _proc.Answer(Listing(), "gh", "repo", "list", "rtkelly-labs");
+        _ = _proc.Answer(Listing(), "gh", "repo", "list", "umbound");
         _ = _proc.Answer(TreeOf("CLAUDE.md"), "gh", "api");
 
         Assert.Equal(0, (await RunAsync(_root.Path, "--remote", "--json")).Code);

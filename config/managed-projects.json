@@ -20,7 +20,7 @@
     },
     {
       "name": "design-system",
-      "repo": "git@github.com:rtkelly-labs/design-system.git",
+      "repo": "git@github.com:umbound/design-system.git",
       "description": "Foundational visual design system and component library (@rtkelly-labs/design-system).",
       "domain": "Frontend & UI Design System",
       "stack": "React / TypeScript",
@@ -41,7 +41,7 @@
         }
       ],
       "orca": {
-        "group": "rtkelly-labs"
+        "group": "umbound"
       }
     },
     {
@@ -60,7 +60,7 @@
     },
     {
       "name": "mermaid-toolkit",
-      "repo": "git@github.com:rtkelly-labs/mermaid-toolkit.git",
+      "repo": "git@github.com:umbound/mermaid-toolkit.git",
       "description": "Mermaid diagram theme engine and ASCII rendering tools (@rtkelly/mermaid-toolkit).",
       "domain": "Visualization & Diagram Tooling",
       "stack": "Node / TypeScript",
@@ -74,7 +74,7 @@
         }
       ],
       "orca": {
-        "group": "rtkelly-labs"
+        "group": "umbound"
       }
     },
     {
@@ -90,7 +90,7 @@
     },
     {
       "name": "Parquet.SourceGenerator",
-      "repo": "git@github.com:rtkelly-labs/Parquet.SourceGenerator.git",
+      "repo": "git@github.com:umbound/Parquet.SourceGenerator.git",
       "description": "High-performance C# source generator for Apache Parquet serialization.",
       "domain": "Data Engineering & .NET",
       "stack": ".NET 10 / C#",
@@ -130,12 +130,12 @@
         }
       ],
       "orca": {
-        "group": "rtkelly-labs"
+        "group": "umbound"
       }
     },
     {
       "name": "Parquet.TypeProvider",
-      "repo": "git@github.com:rtkelly-labs/Parquet.TypeProvider.git",
+      "repo": "git@github.com:umbound/Parquet.TypeProvider.git",
       "description": "F# Type Provider for Apache Parquet with compile-time schema inference.",
       "domain": "Data Engineering & F#",
       "stack": ".NET 10 / F#",
@@ -149,7 +149,7 @@
         }
       ],
       "orca": {
-        "group": "rtkelly-labs"
+        "group": "umbound"
       }
     },
     {
@@ -229,7 +229,7 @@
     },
     {
       "name": "docs",
-      "repo": "git@github.com:rtkelly-labs/docs.git",
+      "repo": "git@github.com:umbound/docs.git",
       "description": "Multi-project Parquet documentation portal and API reference catalog.",
       "domain": "Documentation Portals",
       "stack": "Docusaurus / Node",
@@ -238,7 +238,7 @@
         "end": 8129
       },
       "orca": {
-        "group": "rtkelly-labs"
+        "group": "umbound"
       }
     },
     {
@@ -267,7 +267,7 @@
     },
     {
       "name": "Lake.NET",
-      "repo": "git@github.com:rtkelly-labs/Lake.NET.git",
+      "repo": "git@github.com:umbound/Lake.NET.git",
       "description": "Native .NET implementation of Apache Iceberg: tables, catalogs (Glue, REST, JDBC), writes, reads and maintenance.",
       "domain": "Data Engineering & .NET",
       "stack": ".NET 10 / C#",
@@ -393,52 +393,52 @@
         }
       ],
       "orca": {
-        "group": "rtkelly-labs"
+        "group": "umbound"
       }
     },
     {
       "name": "Diffra",
-      "repo": "git@github.com:rtkelly-labs/Diffra.git",
+      "repo": "git@github.com:umbound/Diffra.git",
       "description": "Typed evidence and trusted baseline comparison protocol.",
       "domain": "Developer Tooling & Quality",
       "stack": ".NET 10 / C#",
       "orca": {
-        "group": "rtkelly-labs"
+        "group": "umbound"
       }
     },
     {
       "name": "Diffra.Guardrails",
-      "repo": "git@github.com:rtkelly-labs/Diffra.Guardrails.git",
+      "repo": "git@github.com:umbound/Diffra.Guardrails.git",
       "description": "Constraints that steer people and AI agents toward well-structured tests, emitted as Diffra evidence.",
       "domain": "Developer Tooling & Quality",
       "stack": "Python / .NET 10 / TypeScript",
       "orca": {
-        "group": "rtkelly-labs"
+        "group": "umbound"
       }
     },
     {
       "name": "Arrow.SourceGenerator",
-      "repo": "git@github.com:rtkelly-labs/Arrow.SourceGenerator.git",
+      "repo": "git@github.com:umbound/Arrow.SourceGenerator.git",
       "description": "Compile-time, reflection-free mapping between ordinary .NET models and Apache Arrow.",
       "domain": "Data Engineering & .NET",
       "stack": ".NET 10 / C#",
       "orca": {
-        "group": "rtkelly-labs"
+        "group": "umbound"
       }
     },
     {
       "name": "github-actions",
-      "repo": "git@github.com:rtkelly-labs/github-actions.git",
+      "repo": "git@github.com:umbound/github-actions.git",
       "description": "Pure Python GitHub Actions for estate-wide PR scope assessment and sticky reports.",
       "domain": "Developer Tooling & Quality",
       "stack": "GitHub Actions / Python",
       "orca": {
-        "group": "rtkelly-labs"
+        "group": "umbound"
       }
     },
     {
       "name": "Lake.Parquet",
-      "repo": "git@github.com:rtkelly-labs/Lake.Parquet.git",
+      "repo": "git@github.com:umbound/Lake.Parquet.git",
       "description": "Fully managed Apache Parquet library, published as Lake.Parquet. Continues Parquet.Net (aloneguid/parquet-dotnet, since deleted) with the changes Lake.NET needs; keeps upstream's MIT licence and credit.",
       "domain": "Data Engineering & .NET",
       "stack": ".NET 10 / C#",
@@ -452,27 +452,57 @@
         }
       ],
       "orca": {
-        "group": "rtkelly-labs"
+        "group": "umbound"
       }
     },
     {
       "name": "anabranch",
-      "repo": "git@github.com:rtkelly-labs/anabranch.git",
+      "repo": "git@github.com:umbound/anabranch.git",
       "description": "Keeps a fork as upstream plus a short stack of recorded changes, layered in waves (formerly Oxbow).",
       "domain": "Developer Tooling & Quality",
       "stack": ".NET 10 / C#",
       "orca": {
-        "group": "rtkelly-labs"
+        "group": "umbound"
       }
     },
     {
       "name": "matchmark",
-      "repo": "git@github.com:rtkelly-labs/matchmark.git",
+      "repo": "git@github.com:umbound/matchmark.git",
       "description": "Spec-first ASP.NET Core: a Roslyn generator turns OpenAPI and AsyncAPI documents into contracts, fakes and regression suites.",
       "domain": "Developer Tooling & Quality",
       "stack": ".NET 10 / C#",
       "orca": {
-        "group": "rtkelly-labs"
+        "group": "umbound"
+      }
+    },
+    {
+      "name": "foundations",
+      "repo": "git@github.com:umbound/foundations.git",
+      "description": "Shared build, Copier templates, and CI tooling for the umbound ecosystem.",
+      "domain": "Developer Tooling & Quality",
+      "stack": ".NET 10 / TypeScript / GitHub Actions",
+      "orca": {
+        "group": "umbound"
+      }
+    },
+    {
+      "name": "Proofmark",
+      "repo": "git@github.com:umbound/Proofmark.git",
+      "description": "One-line, machine-checked claims about how software behaves: an expression language and engine for .NET.",
+      "domain": "Developer Tooling & Quality",
+      "stack": ".NET 10 / C#",
+      "orca": {
+        "group": "umbound"
+      }
+    },
+    {
+      "name": "factory",
+      "repo": "git@github.com:umbound/factory.git",
+      "description": "Software factory tooling and automation.",
+      "domain": "Software Factory",
+      "stack": ".NET / Automation",
+      "orca": {
+        "group": "umbound"
       }
     },
     {

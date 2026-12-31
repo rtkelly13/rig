@@ -10,7 +10,7 @@
           "pr-shepherd"
         ],
         "repos": [
-          "rtkelly-labs/*"
+          "umbound/*"
         ]
       },
       "schedule": "*/15 * * * *",

@@ -8,6 +8,7 @@
     "allowed_owners": [
       "rtkelly13",
       "rtkelly-labs",
+      "umbound",
       "Resultful"
     ],
     "expected_base_branch": "main",
@@ -215,11 +216,11 @@
     },
     "documentation_portal": {
       "description": "Public documentation portals deployed to GitHub Pages with custom domains.",
-      "expected_owner": "rtkelly-labs",
+      "expected_owner": "umbound",
       "allowed_owners": [
-        "rtkelly-labs"
+        "umbound"
       ],
-      "copyright_holder": "rtkelly-labs",
+      "copyright_holder": "umbound",
       "contact_email": "ryan@ryankelly.dev",
       "policies": [
         "squash_merge_only",
@@ -260,7 +261,7 @@
       ]
     },
     "rtkelly_labs": {
-      "description": "Free and open source software repositories under the rtkelly-labs organization.",
+      "description": "Remaining repositories under the rtkelly-labs organization.",
       "expected_owner": "rtkelly-labs",
       "allowed_owners": [
         "rtkelly-labs"
@@ -290,7 +291,40 @@
         "pr-title"
       ],
       "repos": [
-        ".github",
+        ".github"
+      ]
+    },
+    "umbound": {
+      "description": "Free and open source software repositories under the umbound organization.",
+      "expected_owner": "umbound",
+      "allowed_owners": [
+        "umbound"
+      ],
+      "copyright_holder": "umbound",
+      "contact_email": "ryan@ryankelly.dev",
+      "policies": [
+        "ai_policy",
+        "readme_ai_disclosure",
+        "security_policy",
+        "squash_merge_only",
+        "pinned_action_shas",
+        "agents_md_hygiene",
+        "license",
+        "community_templates"
+      ],
+      "license": {
+        "type": "MIT"
+      },
+      "environments": {
+        "release": {
+          "wait_timer": 0
+        }
+      },
+      "required_checks": [
+        "build",
+        "pr-title"
+      ],
+      "repos": [
         "design-system",
         "Parquet.SourceGenerator",
         "Parquet.TypeProvider",
@@ -303,13 +337,13 @@
         "foundations"
       ]
     },
-    "rtkelly_labs_derived": {
-      "description": "Repos under rtkelly-labs whose code comes from a third-party project and keeps its licence and credit: Lake.Parquet continues Parquet.Net (MIT, Ivan Gavryliuk and contributors; aloneguid/parquet-dotnet has since been deleted). Policies here only ever add files: license, pinned_action_shas and community_templates would rewrite the upstream LICENSE and files it owns, so they are left out. `lake-ci` is Lake.Parquet's own aggregate check.",
-      "expected_owner": "rtkelly-labs",
+    "umbound_derived": {
+      "description": "Repos under umbound whose code comes from a third-party project and keeps its licence and credit: Lake.Parquet continues Parquet.Net (MIT, Ivan Gavryliuk and contributors; aloneguid/parquet-dotnet has since been deleted). Policies here only ever add files: license, pinned_action_shas and community_templates would rewrite the upstream LICENSE and files it owns, so they are left out. `lake-ci` is Lake.Parquet's own aggregate check.",
+      "expected_owner": "umbound",
       "allowed_owners": [
-        "rtkelly-labs"
+        "umbound"
       ],
-      "copyright_holder": "rtkelly-labs",
+      "copyright_holder": "umbound",
       "contact_email": "ryan@ryankelly.dev",
       "policies": [
         "ai_policy",
@@ -330,7 +364,8 @@
     }
   },
   "owner_profiles": {
-    "rtkelly-labs": "rtkelly_labs"
+    "rtkelly-labs": "rtkelly_labs",
+    "umbound": "umbound"
   },
   "repo_overrides": {
     "foundations": {
@@ -776,6 +811,13 @@
       "slug": "chatgpt-codex-connector",
       "install_url": "https://github.com/apps/chatgpt-codex-connector/installations/new",
       "accounts": {
+        "umbound": {
+          "required": true,
+          "all_repos": true,
+          "disallow_repos": [
+            ".github"
+          ]
+        },
         "rtkelly-labs": {
           "required": true,
           "all_repos": true,
@@ -798,6 +840,13 @@
       "install_url": "https://github.com/apps/coderabbitai/installations/new",
       "config_template": ".coderabbit.yaml",
       "accounts": {
+        "umbound": {
+          "required": true,
+          "all_repos": true,
+          "disallow_repos": [
+            ".github"
+          ]
+        },
         "rtkelly-labs": {
           "required": true,
           "all_repos": true,
@@ -819,6 +868,13 @@
       "slug": "renovate",
       "install_url": "https://github.com/apps/renovate/installations/new",
       "accounts": {
+        "umbound": {
+          "required": true,
+          "all_repos": true,
+          "disallow_repos": [
+            ".github"
+          ]
+        },
         "rtkelly-labs": {
           "required": true,
           "all_repos": true,
@@ -841,6 +897,13 @@
       "install_url": "https://github.com/apps/codecov/installations/new",
       "config_template": "codecov.yml",
       "accounts": {
+        "umbound": {
+          "required": true,
+          "all_repos": true,
+          "disallow_repos": [
+            ".github"
+          ]
+        },
         "rtkelly-labs": {
           "required": true,
           "all_repos": true,
@@ -863,6 +926,13 @@
       "slug": "socket-security",
       "install_url": "https://github.com/apps/socket-security/installations/new",
       "accounts": {
+        "umbound": {
+          "required": true,
+          "all_repos": true,
+          "disallow_repos": [
+            ".github"
+          ]
+        },
         "rtkelly-labs": {
           "required": true,
           "all_repos": true,
@@ -885,6 +955,13 @@
       "install_url": "https://github.com/apps/deepsource-io/installations/new",
       "config_template": ".deepsource.toml",
       "accounts": {
+        "umbound": {
+          "required": true,
+          "all_repos": true,
+          "disallow_repos": [
+            ".github"
+          ]
+        },
         "rtkelly-labs": {
           "required": true,
           "all_repos": true,
@@ -906,6 +983,10 @@
       "slug": "vercel",
       "install_url": "https://github.com/apps/vercel/installations/new",
       "accounts": {
+        "umbound": {
+          "required": true,
+          "all_repos": true
+        },
         "rtkelly-labs": {
           "required": true,
           "all_repos": true
