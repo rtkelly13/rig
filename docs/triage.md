@@ -67,6 +67,7 @@ The catalogue records nine interface references across Gmail, GitHub, Graphite, 
 ```bash
 pnpm install --frozen-lockfile
 pnpm web:typecheck
+pnpm lint:design
 pnpm css:build
 pnpm css:check
 ```

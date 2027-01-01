@@ -6,6 +6,7 @@
   "scripts": {
     "css:build": "node scripts/build-web.mjs",
     "css:check": "node scripts/build-web.mjs --check",
+    "lint:design": "ds-lint --only type,tokens --exceptions-file ds-exceptions.json web styles tools/image-drift/styles src/Rig.Web/templates/studio.css src/Rig.Web/templates/index.html src/Rig.Web/C4/static/index.html",
     "lint:fs": "ls-lint",
     "web:typecheck": "tsc -p web/tsconfig.json"
   },

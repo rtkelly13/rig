@@ -186,6 +186,9 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Typecheck rig SPA
         run: pnpm web:typecheck
+      # The design system's own rules. What was here before the check is listed in ds-exceptions.json, which only shrinks.
+      - name: Check rig follows the design system
+        run: pnpm lint:design
       - name: Verify committed web assets are current
         run: pnpm css:check
       # The Pulumi program is TypeScript in a C#-first repo, so nothing else

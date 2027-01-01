@@ -11,6 +11,7 @@ the commands an agent runs every session.
 dotnet run --project src/Rig.Cli -- status --tests      # git state, then the solution's tests
 pnpm install && pnpm css:build                          # rebuild every committed web asset
 pnpm css:check                                          # fails if any committed output is stale
+pnpm lint:design                                        # fails on type or colour written as a value
 ```
 
 Every stylesheet is Tailwind 4 (CSS-first, so no `tailwind.config.js`) built on
@@ -24,9 +25,16 @@ committed because the server must work without Node:
 | `styles/c4.src.css` | `src/Rig.Web/C4/static/c4.css` |
 
 Rebuild after touching a template, an entry or a design-system bump. Colours, type sizes and
-spacing come from design-system tokens only: `DesignTokensTests` in `tests/Rig.Web.Tests` fails on raw hex/`rgb()`
-or arbitrary-value classes (`text-[0.82rem]`) in the sources and templates. A missing token is
-added upstream in rtkelly-labs/design-system, not hard-coded here.
+spacing come from design-system tokens only, and a missing token is added upstream in
+rtkelly-labs/design-system, not hard-coded here. Two checks hold this:
+
+- `pnpm lint:design` runs `ds-lint`, which comes with the design system, so it has the rules of the version
+  installed. It finds a text size, weight or colour written as a value; `pnpm exec ds-lint --rules` lists them all.
+- `DesignTokensTests` in `tests/Rig.Web.Tests` also fails on `rgb()` and any arbitrary-value class (`w-[110px]`),
+  and reads the `.jinja` templates, which `ds-lint` does not.
+
+`ds-exceptions.json` lists what was here before `ds-lint` was. It only shrinks: a new finding fails, and so does an
+entry with nothing left to excuse. When you fix one, lower its count or delete it. Do not add to it.
 
 ## The C# front door
 
