@@ -47,6 +47,23 @@ Cache each id to `data/slack_capture_x_resolved_<from>_<to>.json` with `author`,
 and images from this file. Flag posts whose wording promises a link ("👇", "link below",
 "repo:") but have no `target_urls`. Leave them flagged with a lead, never guessed.
 
+## Read Medium links
+
+The owner avoids Medium because of its paywalls, so look first for the same post on the
+author's own site. Article pages return 403 to scripts, but the feeds do not:
+
+```
+https://medium.com/feed/@<user>          # also https://<user>.medium.com/feed
+https://medium.com/feed/<publication>
+```
+
+- **Item has `content:encoded`:** that is the full text as HTML. Triage can read it.
+- **Item has only "Continue reading on…":** member-only. Record it as `member-only, not read`.
+  Never use a paywall-bypass mirror (Freedium and similar).
+- **Post not in the feed:** feeds hold only the latest 10. Try one Wayback Machine lookup, and
+  stop on a 429. Otherwise record it as `not read` and offer the owner the link to clip from
+  their own browser.
+
 ## Write the ledger
 
 Append to `data/slack_capture_<from>_<to>.tsv` as `date<TAB>url`. Dedupe against prior
