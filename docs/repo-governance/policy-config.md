@@ -68,7 +68,7 @@ are appended, so `enforce` is idempotent.
 
 ### `repo_settings`
 
-The merge settings `plan` (and `enforce`) hold a repo to, sent as one `PATCH repos/<repo>`
+The merge and feature settings `plan` (and `enforce`) hold a repo to, sent as one `PATCH repos/<repo>`
 together with the default branch from `expected_base_branch`:
 
 ```json
@@ -77,12 +77,31 @@ together with the default branch from `expected_base_branch`:
   "allow_squash_merge": true,
   "allow_merge_commit": false,
   "allow_rebase_merge": false,
-  "allow_auto_merge": true
+  "allow_auto_merge": true,
+  "has_issues": true,
+  "has_pull_requests": true,
+  "has_wiki": false,
+  "has_projects": false,
+  "has_discussions": false
 }
 ```
 
-A key left out takes the value shown. `allow_auto_merge` is not drift on a private repo:
-GitHub ignores it there on Free plans.
+A merge key left out takes the default shown (`delete_branch_on_merge: true`, `allow_squash_merge: true`,
+`allow_merge_commit: false`, `allow_rebase_merge: false`, `allow_auto_merge: true`). `allow_auto_merge` is not
+drift on a private repo: GitHub ignores it there on Free plans.
+
+The five feature flags (`has_issues`, `has_pull_requests`, `has_wiki`, `has_projects`, `has_discussions`) are
+**optional**: when omitted (`null`), governance leaves that feature ungoverned and omits it from `PATCH`. Declare
+`true` or `false` in `defaults`, a profile, `repo_overrides`, or a private `config_dir` overlay to audit and
+enforce it (for example, turning off issues, pull requests, wiki, projects and discussions on a direct-push
+interchange repo such as `handoffs`).
+
+### `require_pull_request` and `require_linear_history`
+
+Both default to `true` so the managed ruleset requires pull requests and linear history on `expected_base_branch`.
+Set `"require_pull_request": false` to allow direct pushes to the base branch (omitting the `pull_request` rule;
+cannot be combined with `"merge_queue": true`), and `"require_linear_history": false` to permit merge commits
+when resolving conflicts (omitting `required_linear_history`). `deletion` and `non_fast_forward` remain active.
 
 ### `merge_queue`
 

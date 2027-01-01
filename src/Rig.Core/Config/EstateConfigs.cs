@@ -146,6 +146,12 @@ public record PolicyLayerConfig
     /// <summary>Whether pull requests land through GitHub's merge queue.</summary>
     public bool? MergeQueue { get; init; }
 
+    /// <summary>Whether the managed ruleset requires pull requests before pushing to the base branch; defaults to true.</summary>
+    public bool? RequirePullRequest { get; init; }
+
+    /// <summary>Whether the managed ruleset requires linear history on the base branch; defaults to true.</summary>
+    public bool? RequireLinearHistory { get; init; }
+
     /// <summary>GitHub Pages settings.</summary>
     public PagesConfig? Pages { get; init; }
 
@@ -245,6 +251,21 @@ public sealed record RepoMergeSettingsConfig
 
     /// <summary>Whether auto-merge is allowed.</summary>
     public bool? AllowAutoMerge { get; init; }
+
+    /// <summary>Whether GitHub Issues are enabled; null leaves the feature ungoverned.</summary>
+    public bool? HasIssues { get; init; }
+
+    /// <summary>Whether GitHub Pull Requests are enabled; null leaves the feature ungoverned.</summary>
+    public bool? HasPullRequests { get; init; }
+
+    /// <summary>Whether the GitHub Wiki is enabled; null leaves the feature ungoverned.</summary>
+    public bool? HasWiki { get; init; }
+
+    /// <summary>Whether GitHub Projects are enabled; null leaves the feature ungoverned.</summary>
+    public bool? HasProjects { get; init; }
+
+    /// <summary>Whether GitHub Discussions are enabled; null leaves the feature ungoverned.</summary>
+    public bool? HasDiscussions { get; init; }
 }
 
 /// <summary>A label governance ensures exists.</summary>

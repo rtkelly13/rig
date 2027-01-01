@@ -199,6 +199,8 @@ public sealed class RepoPolicies
         Environments = over.Environments ?? existing.Environments,
         RequiredChecks = over.RequiredChecks ?? existing.RequiredChecks,
         MergeQueue = over.MergeQueue ?? existing.MergeQueue,
+        RequirePullRequest = over.RequirePullRequest ?? existing.RequirePullRequest,
+        RequireLinearHistory = over.RequireLinearHistory ?? existing.RequireLinearHistory,
         Pages = over.Pages ?? existing.Pages,
         CopyrightHolder = over.CopyrightHolder ?? existing.CopyrightHolder,
         ContactEmail = over.ContactEmail ?? existing.ContactEmail,
@@ -487,6 +489,12 @@ public sealed class RepoPolicies
     /// <summary>Whether the repo keyed <paramref name="key"/> lands pull requests through a merge queue (<c>merge_queue</c>); off unless declared.</summary>
     public bool MergeQueue(string key) => Resolve(key, layer => (object?)layer.MergeQueue) is true;
 
+    /// <summary>Whether the repo keyed <paramref name="key"/> requires pull requests on its base branch (<c>require_pull_request</c>); on unless declared false.</summary>
+    public bool RequirePullRequest(string key) => Resolve(key, layer => (object?)layer.RequirePullRequest) is not false;
+
+    /// <summary>Whether the repo keyed <paramref name="key"/> requires linear history on its base branch (<c>require_linear_history</c>); on unless declared false.</summary>
+    public bool RequireLinearHistory(string key) => Resolve(key, layer => (object?)layer.RequireLinearHistory) is not false;
+
     /// <summary>The GitHub Pages policy of the repo keyed <paramref name="key"/>.</summary>
     public PagesPolicy Pages(string key) => Resolve(key, layer => layer.Pages) ?? PagesPolicy.Default;
 
@@ -707,7 +715,12 @@ public sealed class RepoPolicies
                 block.AllowSquashMerge ?? MergeSettings.Default.AllowSquashMerge,
                 block.AllowMergeCommit ?? MergeSettings.Default.AllowMergeCommit,
                 block.AllowRebaseMerge ?? MergeSettings.Default.AllowRebaseMerge,
-                block.AllowAutoMerge ?? MergeSettings.Default.AllowAutoMerge);
+                block.AllowAutoMerge ?? MergeSettings.Default.AllowAutoMerge,
+                block.HasIssues,
+                block.HasPullRequests,
+                block.HasWiki,
+                block.HasProjects,
+                block.HasDiscussions);
 
     private static List<LabelSpec>? LabelsOf(IReadOnlyList<LabelConfig>? labels, string source) =>
         labels is null
@@ -797,6 +810,10 @@ public sealed class RepoPolicies
 
         public bool? MergeQueue { get; init; }
 
+        public bool? RequirePullRequest { get; init; }
+
+        public bool? RequireLinearHistory { get; init; }
+
         public PagesPolicy? Pages { get; init; }
 
         public string? CopyrightHolder { get; init; }
@@ -828,6 +845,8 @@ public sealed class RepoPolicies
                 Environments = EnvironmentsOf(layer.Environments, source),
                 RequiredChecks = layer.RequiredChecks,
                 MergeQueue = layer.MergeQueue,
+                RequirePullRequest = layer.RequirePullRequest,
+                RequireLinearHistory = layer.RequireLinearHistory,
                 Pages = PagesOf(layer.Pages, source),
                 CopyrightHolder = layer.CopyrightHolder,
                 ContactEmail = layer.ContactEmail,

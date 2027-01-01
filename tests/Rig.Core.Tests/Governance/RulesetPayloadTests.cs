@@ -40,6 +40,58 @@ public sealed class RulesetPayloadTests
     }
 
     [Fact]
+    public void Direct_push_policy_can_disable_pull_request_and_linear_history_rules_while_keeping_branch_safety()
+    {
+        var policies = RepoPolicies.Parse(
+            new JsonObject
+            {
+                ["defaults"] = new JsonObject { ["expected_owner"] = "acme", ["allowed_owners"] = new JsonArray("acme") },
+                ["repo_overrides"] = new JsonObject
+                {
+                    ["handoffs"] = new JsonObject
+                    {
+                        ["require_pull_request"] = false,
+                        ["require_linear_history"] = false,
+                        ["repo_settings"] = new JsonObject
+                        {
+                            ["allow_merge_commit"] = true,
+                            ["has_issues"] = false,
+                            ["has_pull_requests"] = false,
+                            ["has_wiki"] = false,
+                            ["has_projects"] = false,
+                            ["has_discussions"] = false,
+                        },
+                    },
+                    ["bad-queue"] = new JsonObject
+                    {
+                        ["require_pull_request"] = false,
+                        ["merge_queue"] = true,
+                        ["required_checks"] = new JsonArray("ci"),
+                    },
+                },
+            },
+            "policy.json");
+
+        var rules = RulesetResource.Payload(policies, "acme/handoffs")["rules"]!.AsArray().Select(r => (string)r!["type"]!).ToList();
+
+        Assert.Contains("deletion", rules);
+        Assert.Contains("non_fast_forward", rules);
+        Assert.DoesNotContain("pull_request", rules);
+        Assert.DoesNotContain("required_linear_history", rules);
+        Assert.False(policies.RequirePullRequest("acme/handoffs"));
+        Assert.False(policies.RequireLinearHistory("acme/handoffs"));
+        Assert.False(policies.RepoSettings("acme/handoffs").HasPullRequests);
+        Assert.False(policies.RepoSettings("acme/handoffs").HasIssues);
+        Assert.False(policies.RepoSettings("acme/handoffs").HasWiki);
+        Assert.False(policies.RepoSettings("acme/handoffs").HasProjects);
+        Assert.False(policies.RepoSettings("acme/handoffs").HasDiscussions);
+
+        var refusal = RulesetResource.MergeQueueRefusal(".", "acme/bad-queue", policies);
+        Assert.NotNull(refusal);
+        Assert.Contains("require_pull_request is false", refusal, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void RulesetShape_From_parses_valid_and_rejects_malformed_nodes()
     {
         Assert.Null(RulesetShape.From(null));

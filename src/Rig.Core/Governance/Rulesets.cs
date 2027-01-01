@@ -5,24 +5,41 @@ using Rig.Core.Text;
 
 namespace Rig.Core.Governance;
 
-/// <summary>A repo's default branch and merge settings; also the body of the <c>PATCH repos/&lt;repo&gt;</c> that sets them.</summary>
+/// <summary>A repo's default branch, merge, and feature settings; also the body of the <c>PATCH repos/&lt;repo&gt;</c> that sets them.</summary>
 /// <param name="DefaultBranch">The default branch.</param>
-/// <param name="Merge">The merge settings.</param>
+/// <param name="Merge">The merge and feature settings.</param>
 public sealed record RepoSettings(string DefaultBranch, MergeSettings Merge)
 {
     /// <summary>The PATCH body, in pydantic's compact form.</summary>
-    public string Body() => QuotedText.Json(new JsonObject
+    public string Body()
     {
-        ["default_branch"] = DefaultBranch,
-        ["delete_branch_on_merge"] = Merge.DeleteBranchOnMerge,
-        ["allow_squash_merge"] = Merge.AllowSquashMerge,
-        ["allow_merge_commit"] = Merge.AllowMergeCommit,
-        ["allow_rebase_merge"] = Merge.AllowRebaseMerge,
-        ["allow_auto_merge"] = Merge.AllowAutoMerge,
-    });
+        var payload = new JsonObject
+        {
+            ["default_branch"] = DefaultBranch,
+            ["delete_branch_on_merge"] = Merge.DeleteBranchOnMerge,
+            ["allow_squash_merge"] = Merge.AllowSquashMerge,
+            ["allow_merge_commit"] = Merge.AllowMergeCommit,
+            ["allow_rebase_merge"] = Merge.AllowRebaseMerge,
+            ["allow_auto_merge"] = Merge.AllowAutoMerge,
+        };
+        AddIfDeclared(payload, "has_issues", Merge.HasIssues);
+        AddIfDeclared(payload, "has_pull_requests", Merge.HasPullRequests);
+        AddIfDeclared(payload, "has_wiki", Merge.HasWiki);
+        AddIfDeclared(payload, "has_projects", Merge.HasProjects);
+        AddIfDeclared(payload, "has_discussions", Merge.HasDiscussions);
+        return QuotedText.Json(payload);
+    }
+
+    private static void AddIfDeclared(JsonObject payload, string name, bool? value)
+    {
+        if (value is { } declared)
+        {
+            payload[name] = declared;
+        }
+    }
 }
 
-/// <summary>A repo's settings as GitHub reports them; a missing merge flag is null.</summary>
+/// <summary>A repo's settings as GitHub reports them; a missing merge or feature flag is null.</summary>
 /// <param name="DefaultBranch">The default branch.</param>
 /// <param name="DeleteBranchOnMerge">Whether branches are deleted on merge.</param>
 /// <param name="AllowSquashMerge">Whether squash merges are allowed.</param>
@@ -30,6 +47,11 @@ public sealed record RepoSettings(string DefaultBranch, MergeSettings Merge)
 /// <param name="AllowRebaseMerge">Whether rebase merges are allowed.</param>
 /// <param name="AllowAutoMerge">Whether auto-merge is allowed.</param>
 /// <param name="Private">Whether the repo is private.</param>
+/// <param name="HasIssues">Whether GitHub Issues are enabled.</param>
+/// <param name="HasPullRequests">Whether GitHub Pull Requests are enabled.</param>
+/// <param name="HasWiki">Whether the GitHub Wiki is enabled.</param>
+/// <param name="HasProjects">Whether GitHub Projects are enabled.</param>
+/// <param name="HasDiscussions">Whether GitHub Discussions are enabled.</param>
 public sealed record LiveRepoSettings(
     string DefaultBranch = "main",
     bool DeleteBranchOnMerge = false,
@@ -37,7 +59,12 @@ public sealed record LiveRepoSettings(
     bool? AllowMergeCommit = null,
     bool? AllowRebaseMerge = null,
     bool AllowAutoMerge = false,
-    bool Private = false);
+    bool Private = false,
+    bool? HasIssues = null,
+    bool? HasPullRequests = null,
+    bool? HasWiki = null,
+    bool? HasProjects = null,
+    bool? HasDiscussions = null);
 
 /// <summary>Merge settings and default branch (<c>gh api repos/&lt;repo&gt;</c>).</summary>
 public sealed class RepoSettingsResource : Resource<RepoSettings, LiveRepoSettings>
@@ -69,6 +96,12 @@ public sealed class RepoSettingsResource : Resource<RepoSettings, LiveRepoSettin
             Compare("allow_auto_merge", live.AllowAutoMerge, desired.Merge.AllowAutoMerge);
         }
 
+        CompareOptional("has_issues", live.HasIssues, desired.Merge.HasIssues);
+        CompareOptional("has_pull_requests", live.HasPullRequests, desired.Merge.HasPullRequests);
+        CompareOptional("has_wiki", live.HasWiki, desired.Merge.HasWiki);
+        CompareOptional("has_projects", live.HasProjects, desired.Merge.HasProjects);
+        CompareOptional("has_discussions", live.HasDiscussions, desired.Merge.HasDiscussions);
+
         return drift;
 
         void Compare(string name, bool? have, bool want)
@@ -76,6 +109,14 @@ public sealed class RepoSettingsResource : Resource<RepoSettings, LiveRepoSettin
             if (have != want)
             {
                 drift.Add($"{name} {QuotedText.Value(have)} -> {QuotedText.Value(want)}");
+            }
+        }
+
+        void CompareOptional(string name, bool? have, bool? want)
+        {
+            if (want is { } declared && have != declared)
+            {
+                drift.Add($"{name} {QuotedText.Value(have)} -> {QuotedText.Value(declared)}");
             }
         }
     }
@@ -101,7 +142,12 @@ public sealed class RepoSettingsResource : Resource<RepoSettings, LiveRepoSettin
                 GitHubCalls.Bool(repo, "allow_merge_commit"),
                 GitHubCalls.Bool(repo, "allow_rebase_merge"),
                 GitHubCalls.Bool(repo, "allow_auto_merge") ?? false,
-                GitHubCalls.Bool(repo, "private") ?? false)
+                GitHubCalls.Bool(repo, "private") ?? false,
+                GitHubCalls.Bool(repo, "has_issues"),
+                GitHubCalls.Bool(repo, "has_pull_requests"),
+                GitHubCalls.Bool(repo, "has_wiki"),
+                GitHubCalls.Bool(repo, "has_projects"),
+                GitHubCalls.Bool(repo, "has_discussions"))
             : throw new GitHubReadException($"GET {route}: unreadable response");
     }
 
@@ -360,8 +406,16 @@ public sealed class RulesetResource : Resource<DeclaredRuleset, LiveRuleset>
         {
             new JsonObject { ["type"] = "deletion" },
             new JsonObject { ["type"] = "non_fast_forward" },
-            new JsonObject { ["type"] = "required_linear_history" },
-            new JsonObject
+        };
+
+        if (policies.RequireLinearHistory(repo))
+        {
+            rules.Add(new JsonObject { ["type"] = "required_linear_history" });
+        }
+
+        if (policies.RequirePullRequest(repo))
+        {
+            rules.Add(new JsonObject
             {
                 ["type"] = "pull_request",
                 ["parameters"] = new JsonObject
@@ -376,8 +430,8 @@ public sealed class RulesetResource : Resource<DeclaredRuleset, LiveRuleset>
                     // `enforce`. This one made design-system#69 unmergeable; see docs/repo-governance/rulesets.md.
                     ["require_extra_approval_for_unattributed_changes"] = false,
                 },
-            },
-        };
+            });
+        }
 
         var queue = policies.MergeQueue(repo);
         if (policies.RequiredChecks(repo) is { Count: > 0 } checks)
@@ -460,6 +514,11 @@ public sealed class RulesetResource : Resource<DeclaredRuleset, LiveRuleset>
         if (!policies.MergeQueue(repo))
         {
             return null;
+        }
+
+        if (!policies.RequirePullRequest(repo))
+        {
+            return "merge_queue is on but require_pull_request is false, so pull requests are not required";
         }
 
         var required = policies.RequiredChecks(repo);
