@@ -133,7 +133,7 @@ export function Queue({ route, state }: { route: Route; state: QueueState }) {
       const target = event.target;
       if (
         (target instanceof Element &&
-          target.closest('dialog, [role="dialog"], [role="listbox"], [data-slot="index-shell-nav"]')) ||
+          target.closest('dialog, [role="dialog"], [role="listbox"], [data-slot="app-shell-nav"]')) ||
         event.ctrlKey ||
         event.metaKey ||
         event.altKey ||

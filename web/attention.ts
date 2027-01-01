@@ -199,7 +199,7 @@ export function signals(entry: Entry): Signal[] {
     add('checks-passed', 'Checks passed', 'success', 'check', false);
   else if (item.kind === 'pr' && facts.checks_state === 'UNKNOWN')
     add('checks-unknown', 'Checks unknown', 'quiet', 'clock', false);
-  if (facts.review_decision === 'APPROVED') add('approved', 'Approved', 'success', 'review', false);
+  if (facts.review_decision === 'APPROVED') add('approved', 'Approved', 'success', 'check', false);
   if (facts.comments) add('comments', `${facts.comments} comments`, 'info', 'message', false);
   if (
     item.kind === 'issue' &&

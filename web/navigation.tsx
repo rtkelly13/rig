@@ -1,4 +1,4 @@
-import type { IndexShellGroup, IndexShellPage } from '@rtkelly-labs/design-system';
+import type { AppShellGroup, AppShellPage } from '@rtkelly-labs/design-system';
 import { forwardRef } from 'react';
 import type { AnchorHTMLAttributes } from 'react';
 import { Icon } from './Icon';
@@ -53,13 +53,13 @@ export function menuId(page: Page): string | undefined {
 }
 
 /** Every place in rig. Triage keeps the queue's repository. */
-export function destinations(route: Route, entries: Entry[]): IndexShellGroup[] {
+export function destinations(route: Route, entries: Entry[]): AppShellGroup[] {
   const queue = (
     page: 'inbox' | 'issues' | 'waiting' | 'snoozed' | 'done',
     label: string,
     name: keyof typeof icons,
     keywords?: string,
-  ): IndexShellPage => ({
+  ): AppShellPage => ({
     id: page,
     label,
     href: queueUrl(page, route.repository),

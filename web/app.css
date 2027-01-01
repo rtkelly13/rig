@@ -228,6 +228,15 @@ body.studio-body {
   display: block;
   color: var(--ds-text-secondary);
 }
+/* The shape beside a state's word, in the line of the words. */
+.queue-row-why svg,
+.state-icon {
+  display: inline;
+  width: 1em;
+  height: 1em;
+  margin-right: 0.35em;
+  vertical-align: -0.125em;
+}
 .queue-row-why [data-tone] {
   color: var(--signal-ink, var(--ds-text-secondary));
   font-weight: 600;
@@ -2268,11 +2277,6 @@ body.studio-body {
   color: var(--ds-accent-primary);
   text-decoration: underline;
   text-underline-offset: 4px;
-}
-/* An action every row has: there to be found, not asking to be pressed. */
-.plain-button[data-slot='button']:not(:hover, :focus-visible) {
-  border-color: transparent;
-  color: var(--ds-text-secondary);
 }
 .item-row-actions {
   display: flex;

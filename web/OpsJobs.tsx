@@ -204,8 +204,8 @@ function JobRow({
           ) : null}
           <Button
             size="sm"
-            className={failed ? undefined : 'plain-button'}
-            aria-label={`Run ${job.name} now`}
+            variant={failed ? undefined : 'bare'}
+            aria-label={`Run now: ${job.name}`}
             onClick={onRun}
             disabled={disabled}
           >

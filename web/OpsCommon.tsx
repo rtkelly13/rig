@@ -9,6 +9,7 @@ import {
 import type { ReactNode } from 'react';
 import type { Tone } from './attention';
 import { ago } from './opsFormat';
+import { StateIcon } from './ItemList';
 import type { TraceLinks } from './opsApi';
 
 // HyperDX first; Aspire only while it is answering, since it keeps live data only.
@@ -122,7 +123,10 @@ export function PageActions({
 export function PageState({ tone, headline, children }: { tone: Tone; headline: string; children?: ReactNode }) {
   return (
     <div className="page-state" data-tone={tone}>
-      <strong className="type-heading-2">{headline}</strong>
+      <strong className="type-heading-2">
+        <StateIcon tone={tone} />
+        {headline}
+      </strong>
       {children ? <p>{children}</p> : null}
     </div>
   );

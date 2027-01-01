@@ -1,4 +1,4 @@
-import { Button, EmptyState, IndexShell, LinkProvider, ShellPage } from '@rtkelly-labs/design-system';
+import { Button, EmptyState, AppShell, LinkProvider, ShellPage } from '@rtkelly-labs/design-system';
 import { createRoot } from 'react-dom/client';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { destinations, menuId, RouterLink } from './navigation';
@@ -109,7 +109,7 @@ function App() {
   }, [route.page, legacy]);
   return (
     <LinkProvider component={RouterLink}>
-      <IndexShell
+      <AppShell
         label="Rig menu"
         groups={destinations(route, state.entries)}
         activeId={menuId(route.page)}
@@ -168,7 +168,7 @@ function App() {
         ) : (
           <Queue route={route} state={state} />
         )}
-      </IndexShell>
+      </AppShell>
     </LinkProvider>
   );
 }

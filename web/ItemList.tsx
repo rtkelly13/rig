@@ -1,5 +1,15 @@
+import { CheckCircleIcon, ErrorIcon, InfoIcon, WarningIcon } from '@rtkelly-labs/design-system';
 import type { ReactNode } from 'react';
 import type { Tone } from './attention';
+
+const STATE_ICONS = { danger: ErrorIcon, warning: WarningIcon, info: InfoIcon, success: CheckCircleIcon };
+
+/** The shape that goes with a state's colour, for somebody who cannot tell the colours apart. `quiet` has no colour. */
+export function StateIcon({ tone }: { tone: Tone }) {
+  if (tone === 'quiet') return null;
+  const Shape = STATE_ICONS[tone];
+  return <Shape className="state-icon" />;
+}
 
 /**
  * A list of things that each have a name and a state. Use it where a table would hold one fact between its columns:
@@ -39,7 +49,12 @@ export function ItemRow({ name, state, about, facts, actions }: ItemRowProps) {
     <li className="item-row" data-tone={state?.tone}>
       <div className="item-row-name">{name}</div>
       <div className="item-row-about">
-        {state ? <strong>{state.label}</strong> : null}
+        {state ? (
+          <strong>
+            <StateIcon tone={state.tone} />
+            {state.label}
+          </strong>
+        ) : null}
         <span>{about}</span>
       </div>
       <div className="item-row-fact">{facts?.[0]}</div>

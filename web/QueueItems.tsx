@@ -91,6 +91,7 @@ export function QueueItems({
             {rowReason(entry).map((signal, index) =>
               index === 0 ? (
                 <span key={signal.key} data-tone={signal.tone} title={signal.title}>
+                  <Icon name={signal.icon} />
                   {signal.label}
                 </span>
               ) : (

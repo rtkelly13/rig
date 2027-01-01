@@ -137,7 +137,7 @@ public sealed class InboxStackTests(BrowserFixture fixture) : InboxTest(fixture)
         await Page.Locator("[data-slot=shell-page-header]").HoverAsync();
         await Page.Mouse.WheelAsync(0, 2000);
         await AssertSameBoxAsync(toolbar, Page.Locator("[data-slot=shell-page-header]"));
-        foreach (var selector in new[] { "[data-slot=index-shell-sheet]", ".triage-page" })
+        foreach (var selector in new[] { "[data-slot=app-shell-sheet]", ".triage-page" })
         {
             await Page.Locator(selector).EvaluateAsync("element => element.scrollTop = 200");
             await Expect(Page.Locator(selector)).ToHaveJSPropertyAsync("scrollTop", 0);
@@ -158,6 +158,8 @@ public sealed class InboxStackTests(BrowserFixture fixture) : InboxTest(fixture)
         await Page.GotoAsync(Origin + "/triage/inbox");
         await Expect(Page.Locator(".queue-row-why").Nth(0)).ToHaveTextAsync("Checks failed · Resolve conflicts");
         await Expect(Page.Locator(".queue-row-why").Nth(1)).ToHaveTextAsync("Approved · Checks passed");
+        // A state is a word and a shape before it is a colour.
+        await Expect(Page.Locator(".queue-row-why [data-tone] svg")).ToHaveCountAsync(2);
         await Expect(Page.Locator(".queue-count")).ToHaveTextAsync("1 to act on · 2 items");
     }
 

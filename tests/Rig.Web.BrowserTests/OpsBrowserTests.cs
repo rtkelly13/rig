@@ -273,6 +273,7 @@ public sealed class OpsBrowserTests(BrowserFixture fixture) : BrowserTest(fixtur
         await Expect(Page.Text("1 has not run yet.")).ToBeVisibleAsync();
         var failing = Page.GetByRole(AriaRole.Region, new() { Name = "Failing" });
         await Expect(failing).ToContainTextAsync("Exited with code 1");
+        await Expect(failing.Locator("strong svg")).ToHaveCountAsync(1);
         Assert.True(await Page.FitsWidthAsync());
         await failing.Button("Open output").ClickAsync();
         await Expect(Page).ToHaveURLAsync($"{Origin}/ops/runs?job=sync&run=r2");
@@ -323,7 +324,7 @@ public sealed class OpsBrowserTests(BrowserFixture fixture) : BrowserTest(fixtur
         await Page.GotoAsync($"{Origin}/ops/jobs");
         await Page.Button("Run due jobs", exact: false).ClickAsync();
         await Expect(Page.Text("Started a run of the due jobs")).ToBeVisibleAsync();
-        await Page.Button("Run sync now", exact: false).ClickAsync();
+        await Page.Button("Run now: sync").ClickAsync();
         await Expect(Page.Text("Started sync")).ToBeVisibleAsync();
         Assert.Equal([null, "sync"], _started);
     }
