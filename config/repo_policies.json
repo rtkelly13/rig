@@ -334,7 +334,8 @@
         "mermaid-toolkit",
         "oxbow",
         "matchmark",
-        "foundations"
+        "foundations",
+        "design-system-samples"
       ]
     },
     "umbound_derived": {
