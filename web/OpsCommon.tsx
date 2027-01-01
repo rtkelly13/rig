@@ -5,7 +5,7 @@ import {
   ShellPage,
   Spinner,
   type ResourceStateValue,
-} from '@rtkelly-labs/design-system';
+} from '@umbound/design-system';
 import type { ReactNode } from 'react';
 import type { Tone } from './attention';
 import { ago } from './opsFormat';

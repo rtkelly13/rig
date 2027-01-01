@@ -11,7 +11,7 @@ import {
   ToastProvider,
   usePolledResource,
   useToast,
-} from '@rtkelly-labs/design-system';
+} from '@umbound/design-system';
 import { useEffect, useMemo, useState } from 'react';
 import {
   opsApi,
@@ -599,7 +599,7 @@ function ExplorePage() {
               />
             </div>
 
-            <Card className="p-4">
+            <Card>
               <div className="flex flex-wrap items-end gap-3">
                 <div className="min-w-64 grow">
                   <Input
@@ -708,10 +708,10 @@ function ExplorePage() {
               </Toolbar>
 
               {discoverOpen ? (
-                <Card className="p-4">
+                <Card>
                   <div className="mb-3 flex items-center justify-between gap-3">
                     <div>
-                      <h2 className="text-lg font-semibold">Discover sources</h2>
+                      <h2 className="type-heading-3">Discover sources</h2>
                       <p className="text-caption text-content-muted">
                         Mine explored URLs, an Obsidian vault folder, or a blogroll page for new
                         sources. Existing and tombstoned sources are excluded automatically.
@@ -750,7 +750,7 @@ function ExplorePage() {
                         />
                       </div>
                     ) : null}
-                    <label className="flex items-center gap-2 self-end pb-2 text-sm">
+                    <label className="flex items-center gap-2 self-end pb-2 type-body">
                       <input
                         type="checkbox"
                         checked={discoverProbeFeeds}
@@ -803,7 +803,7 @@ function ExplorePage() {
                             >
                               <div className="flex min-w-64 flex-1 flex-col gap-1">
                                 <div className="flex flex-wrap items-center gap-2">
-                                  <span className="font-semibold">{candidate.display_name}</span>
+                                  <span className="type-strong">{candidate.display_name}</span>
                                   <span className="font-mono text-caption text-content-muted">
                                     {candidate.host}
                                   </span>
@@ -882,9 +882,9 @@ function ExplorePage() {
               ) : null}
 
               {formOpen ? (
-                <Card className="p-4">
+                <Card>
                   <div className="mb-3 flex items-center justify-between gap-3">
-                    <h2 className="text-lg font-semibold">
+                    <h2 className="type-heading-3">
                       {editingId ? `Edit website: ${editingId}` : 'Add exploration website'}
                     </h2>
                     <Button size="sm" variant="tertiary" onClick={closeForm}>
@@ -967,7 +967,7 @@ function ExplorePage() {
                       placeholder="What to scan on this source"
                       onChange={(event) => setForm({ ...form, notes: event.target.value })}
                     />
-                    <label className="flex items-center gap-2 self-end pb-2 text-sm">
+                    <label className="flex items-center gap-2 self-end pb-2 type-body">
                       <input
                         type="checkbox"
                         checked={form.enabled}
@@ -1010,7 +1010,7 @@ function ExplorePage() {
                       sortValue: (source) => source.name,
                       accessor: (source) => (
                         <div className="flex flex-col gap-1">
-                          <span className="font-semibold">{source.name}</span>
+                          <span className="type-strong">{source.name}</span>
                           <div className="flex flex-wrap items-center gap-2">
                             <a
                               href={source.url}
@@ -1171,7 +1171,7 @@ function ExplorePage() {
 
             <div className="flex flex-col gap-3">
               <div className="flex flex-wrap items-end gap-3">
-                <h2 className="text-xl font-semibold">Visited URLs</h2>
+                <h2 className="type-heading-2">Visited URLs</h2>
                 <span className="grow" />
                 <div className="w-64">
                   <Input

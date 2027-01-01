@@ -1,4 +1,4 @@
-import { Button, Input, Popover, Select } from '@rtkelly-labs/design-system';
+import { Button, Input, Popover, Select } from '@umbound/design-system';
 import { useEffect, useState } from 'react';
 import { Icon } from './Icon';
 import { readiness, when } from './model';
@@ -62,7 +62,7 @@ export function QueueFilters({
           open={open}
           onOpenChange={setOpen}
           trigger={
-            <Button size="sm" variant="inverse" className="quiet-button" aria-label="Queue filters">
+            <Button size="sm" aria-label="Queue filters">
               Filters
               {filters.length ? <span className="filter-count">{filters.length}</span> : null}
             </Button>
@@ -73,6 +73,7 @@ export function QueueFilters({
               <Select
                 label="Repository"
                 className="filter-select"
+                size="sm"
                 value={route.query.get('repo') || 'all'}
                 onValueChange={(value) => updateQuery('repo', value === 'all' ? '' : value)}
                 options={[
@@ -85,6 +86,7 @@ export function QueueFilters({
               <Select
                 label="Readiness"
                 className="filter-select"
+                size="sm"
                 value={route.query.get('status') || 'all'}
                 onValueChange={(value) => updateQuery('status', value === 'all' ? '' : value)}
                 options={[
@@ -99,6 +101,7 @@ export function QueueFilters({
             <Select
               label="Needs action"
               className="filter-select"
+                size="sm"
               value={route.query.get('action') || 'all'}
               onValueChange={(value) => updateQuery('action', value === 'all' ? '' : value)}
               options={[
@@ -109,6 +112,7 @@ export function QueueFilters({
             <Select
               label="Group by"
               className="filter-select"
+                size="sm"
               value={route.query.get('group') || 'stacks'}
               onValueChange={(value) => updateQuery('group', value === 'stacks' ? '' : value)}
               options={[
@@ -129,8 +133,6 @@ export function QueueFilters({
             <div className="filter-actions">
               <Button
                 size="sm"
-                variant="inverse"
-                className="quiet-button"
                 disabled={!filters.length}
                 onClick={reset}
               >

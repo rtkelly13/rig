@@ -1,4 +1,4 @@
-import { Button, EmptyState, AppShell, LinkProvider, ShellPage } from '@rtkelly-labs/design-system';
+import { Button, EmptyState, AppShell, LinkProvider, ShellPage } from '@umbound/design-system';
 import { createRoot } from 'react-dom/client';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { destinations, menuId, RouterLink } from './navigation';

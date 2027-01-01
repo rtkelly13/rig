@@ -12,7 +12,7 @@ import {
   ToastProvider,
   usePolledResource,
   useToast,
-} from '@rtkelly-labs/design-system';
+} from '@umbound/design-system';
 import { useRef, useState } from 'react';
 import { opsApi, type Decision, type TrimCandidate } from './opsApi';
 import { ago } from './opsFormat';

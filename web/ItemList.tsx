@@ -1,4 +1,4 @@
-import { CheckCircleIcon, ErrorIcon, InfoIcon, WarningIcon } from '@rtkelly-labs/design-system';
+import { CheckCircleIcon, ErrorIcon, InfoIcon, WarningIcon } from '@umbound/design-system';
 import type { ReactNode } from 'react';
 import type { Tone } from './attention';
 

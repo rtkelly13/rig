@@ -6,7 +6,7 @@ import {
   NoteBlock,
   Select,
   usePolledResource,
-} from '@rtkelly-labs/design-system';
+} from '@umbound/design-system';
 import { opsApi, traceLinks, type ExplorerStatus, type TraceView } from './opsApi';
 import { fromNanos } from './opsFormat';
 import { OpsPage, PanelState, Toolbar, TraceLinkButtons } from './OpsCommon';

@@ -1,4 +1,4 @@
-import { Badge, Input, ShellPage } from '@rtkelly-labs/design-system';
+import { Badge, Input, ShellPage } from '@umbound/design-system';
 import { references } from './referenceCatalog';
 import { updateQuery } from './router';
 import type { Route } from './router';

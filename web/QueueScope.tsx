@@ -1,4 +1,4 @@
-import { Select } from '@rtkelly-labs/design-system';
+import { Select } from '@umbound/design-system';
 import type { Entry } from './model';
 import { navigate, queueUrl } from './router';
 import type { QueueView, Route } from './router';
@@ -13,6 +13,7 @@ export function QueueScope({ route, entries }: { route: Route; entries: Entry[] 
     <div className="queue-scope">
       <Select
         aria-label="Queue scope"
+        size="sm"
         value={route.repository || 'all'}
         options={[
           { value: 'all', label: 'All repositories' },

@@ -5,7 +5,7 @@
  * self-contained preview.html and must work without Node installed.
  *
  * Every colour, type size, radius and shadow comes from
- * @rtkelly-labs/design-system: no hand-written values here or in the templates
+ * @umbound/design-system: no hand-written values here or in the templates
  * (Rig.Web.Tests DesignTokensTests enforces it). A missing token is fixed upstream
  * in rtkelly-labs/design-system, not patched in here.
  */
@@ -16,8 +16,8 @@
  * which, for a build artifact that is committed and checked byte-for-byte by
  * `pnpm css:check`, means an unrelated file elsewhere in the repo turns CI red. */
 @import "tailwindcss" source(none);
-@import "@rtkelly-labs/design-system/theme.css";
-@source "../../../node_modules/@rtkelly-labs/design-system/dist/**/*.js";
+@import "@umbound/design-system/theme.css";
+@source "../../../node_modules/@umbound/design-system/dist/**/*.js";
 
 /* Automatic content detection skips files it cannot classify, so point it at
  * the Jinja templates explicitly. Without this the utility classes used in the

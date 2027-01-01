@@ -8,7 +8,7 @@ import {
   NoteBlock,
   Select,
   StatCard,
-} from '@rtkelly-labs/design-system';
+} from '@umbound/design-system';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from './Icon';
 import { OpsPage } from './OpsCommon';
@@ -512,7 +512,7 @@ export function TabTriage({ route }: { route: Route }) {
 
         {visibleSelectedKeys.length > 0 ? (
           <div className="flex flex-wrap items-center gap-2 rounded border border-edge-default bg-surface-raised px-3 py-2">
-            <span className="text-caption font-semibold text-content-primary">
+            <span className="type-label text-content-primary">
               {visibleSelectedKeys.length} selected
             </span>
             <Button
@@ -651,13 +651,13 @@ export function TabTriage({ route }: { route: Route }) {
                               href={tab.url}
                               target="_blank"
                               rel="noreferrer"
-                              className="truncate font-semibold text-content-primary hover:underline"
+                              className="truncate type-strong text-content-primary hover:underline"
                               title={tab.url}
                             >
                               {tab.title || tab.url}
                             </a>
                           ) : (
-                            <span className="truncate font-semibold text-content-primary">
+                            <span className="truncate type-strong text-content-primary">
                               {tab.title || '(untitled tab)'}
                             </span>
                           )}

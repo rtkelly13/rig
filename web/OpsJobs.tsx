@@ -8,7 +8,7 @@ import {
   ToastProvider,
   usePolledResource,
   useToast,
-} from '@rtkelly-labs/design-system';
+} from '@umbound/design-system';
 import { useEffect, useState } from 'react';
 import { opsApi, traceLinks, type JobView, type LastRun, type RunOutput, type RunView } from './opsApi';
 import { ago, seconds, when } from './opsFormat';

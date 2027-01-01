@@ -1,4 +1,4 @@
-import { Button, ShellPage } from '@rtkelly-labs/design-system';
+import { Button, ShellPage } from '@umbound/design-system';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { filterEntries, inView, readiness, ref } from './model';
 import type { Entry } from './model';
@@ -174,8 +174,7 @@ export function Queue({ route, state }: { route: Route; state: QueueState }) {
           <div className="reading-controls">
             <Button
               size="sm"
-              variant="inverse"
-              className="quiet-button back-to-queue"
+              className="back-to-queue"
               href={queueUrl}
               onClick={(event) => {
                 if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -191,8 +190,7 @@ export function Queue({ route, state }: { route: Route; state: QueueState }) {
             </span>
             <Button
               size="sm"
-              variant="inverse"
-              className="quiet-button previous-item"
+              className="previous-item"
               aria-label="Previous item"
               disabled={position <= 0}
               onClick={() => move(-1)}
@@ -201,8 +199,6 @@ export function Queue({ route, state }: { route: Route; state: QueueState }) {
             </Button>
             <Button
               size="sm"
-              variant="inverse"
-              className="quiet-button"
               aria-label="Next item"
               disabled={!ordered.length || position >= ordered.length - 1}
               onClick={() => move(1)}
@@ -211,8 +207,7 @@ export function Queue({ route, state }: { route: Route; state: QueueState }) {
             </Button>
             <Button
               size="sm"
-              variant="inverse"
-              className="quiet-button layout-toggle"
+              className="layout-toggle"
               aria-pressed={focused}
               onClick={() => updateQuery('layout', focused ? '' : 'focus')}
             >
@@ -222,15 +217,15 @@ export function Queue({ route, state }: { route: Route; state: QueueState }) {
         ) : null}
         <Button
           size="sm"
-          variant="inverse"
-          className="quiet-button workspace-refresh"
+          className="workspace-refresh"
+          aria-label="Refresh estate"
           pending={state.pending === '/refresh'}
           pendingLabel="Refreshing managed repositories"
           disabled={Boolean(state.pending && state.pending !== '/refresh')}
           onClick={() => state.perform('/refresh', {}, 'All managed repositories refreshed.')}
         >
           <Icon name="refresh" />
-          Refresh estate
+          <span className="button-word">Refresh estate</span>
         </Button>
       </>
       }

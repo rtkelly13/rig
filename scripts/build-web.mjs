@@ -16,7 +16,7 @@ const scratch = path.join(root, 'temp/web-build-check');
 const outputFor = (committed) => (checking ? path.join(scratch, committed) : path.join(root, committed));
 
 // Every Tailwind entry and the committed file it compiles to. Each entry imports
-// its tokens from @rtkelly-labs/design-system.
+// its tokens from @umbound/design-system.
 const stylesheets = [
   ['web/app.src.css', 'src/Rig.Web/templates/app_assets/app.css'],
   ['tools/image-drift/styles/gallery.src.css', 'tools/image-drift/src/image_drift/templates/gallery.css'],
@@ -61,7 +61,7 @@ const assets = [
   ['@fontsource-variable/inter/LICENSE', 'inter.LICENSE.txt'],
   ['@fontsource-variable/space-grotesk/LICENSE', 'display.LICENSE.txt'],
   ['@fontsource/ibm-plex-mono/LICENSE', 'mono.LICENSE.txt'],
-  ['@rtkelly-labs/design-system/LICENSE', 'design-system.LICENSE.txt'],
+  ['@umbound/design-system/LICENSE', 'design-system.LICENSE.txt'],
   ['react-markdown/license', 'react-markdown.LICENSE.txt'],
   ['remark-gfm/license', 'remark-gfm.LICENSE.txt'],
   ['rehype-raw/license', 'rehype-raw.LICENSE.txt'],

@@ -1,4 +1,4 @@
-import type { AppShellGroup, AppShellPage } from '@rtkelly-labs/design-system';
+import type { AppShellGroup, AppShellPage } from '@umbound/design-system';
 import { forwardRef } from 'react';
 import type { AnchorHTMLAttributes } from 'react';
 import { Icon } from './Icon';

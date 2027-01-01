@@ -1,5 +1,5 @@
-import { serviceEdgePath } from '@rtkelly-labs/design-system';
-import type { ServiceGraphLayout } from '@rtkelly-labs/design-system';
+import { serviceEdgePath } from '@umbound/design-system';
+import type { ServiceGraphLayout } from '@umbound/design-system';
 
 /*
  * Lines for the estate graph, drawn on top of `layoutServiceGraph`'s placement.

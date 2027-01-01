@@ -6,7 +6,7 @@ import {
   NoteBlock,
   StatCard,
   usePolledResource,
-} from '@rtkelly-labs/design-system';
+} from '@umbound/design-system';
 import { attentionItems, opsApi } from './opsApi';
 import { OpsPage, PanelState, Toolbar } from './OpsCommon';
 import { runsUrl } from './OpsJobs';

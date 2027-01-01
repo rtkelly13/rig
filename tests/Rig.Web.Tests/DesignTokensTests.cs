@@ -7,7 +7,7 @@ namespace Rig.Web.Tests;
 /// Gate: rig's stylesheets and templates take every colour and size from the design system.
 /// </summary>
 /// <remarks>
-/// Colours, type sizes and spacing come from <c>@rtkelly-labs/design-system</c> tokens, through Tailwind utilities
+/// Colours, type sizes and spacing come from <c>@umbound/design-system</c> tokens, through Tailwind utilities
 /// (<c>bg-surface-raised</c>, <c>text-caption</c>, <c>max-w-325</c>) or <c>var(--ds-*)</c>. A raw hex or <c>rgb()</c>
 /// colour, or an arbitrary-value class such as <c>text-[0.82rem]</c>, bypasses the tokens and drifts from the design
 /// system. Where a token is missing, the fix belongs upstream in rtkelly-labs/design-system, not here. Compiled output
@@ -68,7 +68,7 @@ public sealed partial class DesignTokensTests
 
         Assert.True(
             found.Count == 0,
-            "Use @rtkelly-labs/design-system tokens (Tailwind utilities or var(--ds-*)), not raw colours or arbitrary values; "
+            "Use @umbound/design-system tokens (Tailwind utilities or var(--ds-*)), not raw colours or arbitrary values; "
             + $"a missing token goes upstream: [{string.Join(", ", found)}]");
     }
 

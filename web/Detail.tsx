@@ -1,4 +1,4 @@
-import { Badge, Button, TextArea } from '@rtkelly-labs/design-system';
+import { Badge, Button, TextArea } from '@umbound/design-system';
 import { useEffect, useState } from 'react';
 import {
   age,
@@ -190,8 +190,6 @@ export function Detail({
           <>
             <Button
               size="sm"
-              variant="inverse"
-              className="quiet-button"
               disabled={Boolean(state.pending)}
               onClick={() => record(isArchived(entry) ? 'unarchived' : 'archived')}
             >
@@ -199,8 +197,6 @@ export function Detail({
             </Button>
             <Button
               size="sm"
-              variant="inverse"
-              className="quiet-button"
               disabled={Boolean(state.pending)}
               onClick={() => record(isUnread(entry) ? 'opened' : 'unread')}
             >
@@ -208,8 +204,6 @@ export function Detail({
             </Button>
             <Button
               size="sm"
-              variant="inverse"
-              className="quiet-button"
               disabled={Boolean(state.pending)}
               onClick={() => record(isDeferred(entry) ? 'resumed' : 'deferred')}
             >
@@ -415,8 +409,6 @@ export function Detail({
               </Button>
               <Button
                 size="sm"
-                variant="inverse"
-                className="quiet-button"
                 disabled={Boolean(state.pending)}
                 onClick={() => record('changes_requested')}
               >
@@ -426,8 +418,6 @@ export function Detail({
           ) : null}
           <Button
             size="sm"
-            variant="inverse"
-            className="quiet-button"
             pending={savingAction === 'note'}
             disabled={!note.trim() || Boolean(state.pending && savingAction !== 'note')}
             onClick={() => record('note')}
@@ -437,8 +427,6 @@ export function Detail({
           {open ? (
             <Button
               size="sm"
-              variant="inverse"
-              className="quiet-button"
               disabled={Boolean(state.pending)}
               onClick={() => record(isDeferred(entry) ? 'resumed' : 'deferred')}
             >
@@ -464,8 +452,6 @@ export function Detail({
         <span>Updated {when(item.updated)}</span>
         <Button
           size="sm"
-          variant="inverse"
-          className="quiet-button"
           pending={state.pending === '/watch'}
           disabled={Boolean(state.pending && state.pending !== '/watch')}
           onClick={poll}

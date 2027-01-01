@@ -1,4 +1,4 @@
-import { Prose } from '@rtkelly-labs/design-system';
+import { Prose } from '@umbound/design-system';
 import { useId, useMemo } from 'react';
 import Markdown, { defaultUrlTransform } from 'react-markdown';
 import rehypeRaw from 'rehype-raw';

@@ -4,7 +4,7 @@ import {
   Select,
   ShellPage,
   layoutServiceGraph,
-} from '@rtkelly-labs/design-system';
+} from '@umbound/design-system';
 import { useEffect, useMemo, useState } from 'react';
 import { routeEstateEdges } from './estateEdges';
 import { Icon } from './Icon';
@@ -144,25 +144,23 @@ export function Estate({ route, state }: { route: Route; state: QueueState }) {
       <>
         <Button
           size="sm"
-          variant="inverse"
-          className="quiet-button"
+          aria-label={loading ? 'Scanning…' : 'Rescan connections'}
           disabled={loading}
           onClick={() => setRevision((value) => value + 1)}
         >
           <Icon name="refresh" />
-          {loading ? 'Scanning…' : 'Rescan connections'}
+          <span className="button-word">{loading ? 'Scanning…' : 'Rescan connections'}</span>
         </Button>
         <Button
           size="sm"
-          variant="inverse"
-          className="quiet-button"
+          aria-label="Refresh triage"
           pending={state.pending === '/refresh'}
           pendingLabel="Refreshing triage"
           disabled={Boolean(state.pending && state.pending !== '/refresh')}
           onClick={() => state.perform('/refresh', {}, 'Managed queues refreshed.')}
         >
           <Icon name="refresh" />
-          Refresh triage
+          <span className="button-word">Refresh triage</span>
         </Button>
       </>
       }
@@ -205,8 +203,6 @@ export function Estate({ route, state }: { route: Route; state: QueueState }) {
         />
         <div className="graph-zoom">
           <Button
-            variant="inverse"
-            className="quiet-button"
             size="sm"
             aria-label="Zoom graph out"
             onClick={() => setZoom((value) => Math.max(0.4, value - 0.2))}
@@ -215,15 +211,13 @@ export function Estate({ route, state }: { route: Route; state: QueueState }) {
           </Button>
           <span>{Math.round(zoom * 100)}%</span>
           <Button
-            variant="inverse"
-            className="quiet-button"
             size="sm"
             aria-label="Zoom graph in"
             onClick={() => setZoom((value) => Math.min(1.8, value + 0.2))}
           >
             +
           </Button>
-          <Button variant="inverse" className="quiet-button" size="sm" onClick={() => setZoom(1)}>
+          <Button size="sm" onClick={() => setZoom(1)}>
             Reset
           </Button>
         </div>

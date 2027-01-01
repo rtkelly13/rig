@@ -15,7 +15,7 @@ pnpm lint:design                                        # fails on type or colou
 ```
 
 Every stylesheet is Tailwind 4 (CSS-first, so no `tailwind.config.js`) built on
-`@rtkelly-labs/design-system`. Each entry imports the package's `theme.css`, and the outputs are
+`@umbound/design-system`. Each entry imports the package's `theme.css`, and the outputs are
 committed because the server must work without Node:
 
 | Entry | Output |
