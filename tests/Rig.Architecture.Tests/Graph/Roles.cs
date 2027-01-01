@@ -40,6 +40,7 @@ internal static class Roles
         ["Chrome.Windows"] = Role.Adapter,
         ["Desktop.Windows"] = Role.Adapter,
 
+        ["Bots"] = Role.Feature,
         ["C4"] = Role.Feature,
         ["Chrome"] = Role.Feature,
         ["Connectivity"] = Role.Feature,

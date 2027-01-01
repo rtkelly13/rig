@@ -202,13 +202,14 @@ public sealed class OrcaAutomationsTests : IDisposable
         var automationsDir = Path.Join(RepoRoot(), "config", "automations");
         var specs = OrcaAutomationsLoader.LoadDirectory(automationsDir);
 
-        Assert.Equal(5, specs.Count);
+        Assert.Equal(6, specs.Count);
         Assert.Equal(
             [
                 "Chrome Tab Triage",
                 "Morning Factory Sync & Summary",
                 "Overnight Read-Only Factory Fact-Finding & Exploration",
                 "Vault Rig Maintenance & Capture PRs",
+                "Weekly Factory Host Hygiene & Auto-Update",
                 "Worktree & Session Triage",
             ],
             specs.Select(spec => spec.Name).Order(StringComparer.Ordinal));
@@ -216,8 +217,12 @@ public sealed class OrcaAutomationsTests : IDisposable
         var macSpecs = specs.Where(spec => spec.Matches(MachineRole.Personal, "macos")).ToList();
         var linuxSpecs = specs.Where(spec => spec.Matches(MachineRole.Factory, "linux")).ToList();
         Assert.Equal(4, macSpecs.Count);
-        Assert.Single(linuxSpecs);
-        Assert.Equal("Overnight Read-Only Factory Fact-Finding & Exploration", linuxSpecs[0].Name);
+        Assert.Equal(
+            [
+                "Overnight Read-Only Factory Fact-Finding & Exploration",
+                "Weekly Factory Host Hygiene & Auto-Update",
+            ],
+            linuxSpecs.Select(spec => spec.Name).Order(StringComparer.Ordinal));
 
         var macLiveJson = BuildListJson(macSpecs, "/Users/ryankelly/code");
         var linuxLiveJson = BuildListJson(linuxSpecs, "/home/ryank/Work");

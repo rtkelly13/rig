@@ -175,7 +175,7 @@ export const SITES: SiteSpec[] = [
     key: 'design-system-storybook',
     projectName: 'design-system-storybook',
     ownership: 'manage',
-    repo: 'rtkelly-labs/design-system',
+    repo: 'umbound/design-system',
     productionBranch: 'production',
     nodeVersion: '22.x',
     domains: [

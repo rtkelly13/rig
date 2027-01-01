@@ -160,9 +160,9 @@ public sealed class RepoPoliciesTests : IDisposable
         // A required check no pull_request job reports makes every PR unmergeable.
         Assert.Equal(["ci"], Shipped.RequiredChecks("rtkelly13/rig"));
         Assert.Contains("ci", CheckNames.DiscoverPrCheckNames(Checkout).Keys);
-        Assert.Equal(["ci", "regression"], Shipped.RequiredChecks("rtkelly-labs/design-system"));
+        Assert.Equal(["ci", "regression"], Shipped.RequiredChecks("umbound/design-system"));
         Assert.Equal(["build"], Shipped.RequiredChecks("docs"));
-        Assert.Equal(["ci"], Shipped.RequiredChecks("rtkelly-labs/foundations"));
+        Assert.Equal(["ci"], Shipped.RequiredChecks("umbound/foundations"));
     }
 
     [Fact]
@@ -187,8 +187,9 @@ public sealed class RepoPoliciesTests : IDisposable
     [Fact]
     public void The_checked_in_labs_profile_governs_the_org_and_exempts_the_demos()
     {
-        Assert.Superset(new HashSet<string>([".github", "design-system", "foundations", "Parquet.SourceGenerator", "Parquet.TypeProvider"]), Shipped.ReposForOrg("rtkelly-labs").ToHashSet());
-        Assert.Equal("rtkelly-labs", Shipped.CopyrightHolder("design-system"));
+        Assert.Superset(new HashSet<string>(["design-system", "foundations", "Parquet.SourceGenerator", "Parquet.TypeProvider"]), Shipped.ReposForOrg("umbound").ToHashSet());
+        Assert.Contains(".github", Shipped.ReposForOrg("rtkelly-labs"));
+        Assert.Equal("umbound", Shipped.CopyrightHolder("design-system"));
         foreach (var demo in new[] { "MySQLEFConcurrencyBug", "AWSBatch-MapReduce" })
         {
             var decision = RepoSelection.ShouldManage(Shipped.SelectionRules(demo), Shipped.IsRegistered(demo), isFork: false, "ADMIN");
@@ -217,7 +218,7 @@ public sealed class RepoPoliciesTests : IDisposable
     [Fact]
     public void Owners_default_to_the_personal_accounts_and_none_is_expected()
     {
-        Assert.Equal(["rtkelly13", "rtkelly-labs"], RepoPolicies.Empty.AllowedOwners("x"));
+        Assert.Equal(["rtkelly13", "rtkelly-labs", "umbound"], RepoPolicies.Empty.AllowedOwners("x"));
         Assert.Null(RepoPolicies.Empty.ExpectedOwner("x"));
     }
 
