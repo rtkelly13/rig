@@ -61,6 +61,9 @@ public enum FindingKind
 
     /// <summary>Child processes whose owner is gone.</summary>
     Orphans = 5,
+
+    /// <summary>A budgeted family's footprint reached or exceeded its configured budget.</summary>
+    FamilyBudget = 6,
 }
 
 /// <summary>Something in a reading worth acting on.</summary>
@@ -99,7 +102,10 @@ public static class MemoryAttribution
     private const double Gigabyte = 1024d * 1024 * 1024;
 
     /// <summary>The report for <paramref name="snapshot"/> under <paramref name="rules"/>.</summary>
-    public static MemoryReport Attribute(MemorySnapshot snapshot, MemoryRules rules)
+    public static MemoryReport Attribute(MemorySnapshot snapshot, MemoryRules rules) => AttributeDetailed(snapshot, rules).Report;
+
+    /// <summary>The report for <paramref name="snapshot"/> under <paramref name="rules"/>, with each family's attributed processes largest first.</summary>
+    public static (MemoryReport Report, IReadOnlyDictionary<string, IReadOnlyList<ProcessUsage>> ProcessesByFamily) AttributeDetailed(MemorySnapshot snapshot, MemoryRules rules)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         ArgumentNullException.ThrowIfNull(rules);
@@ -108,8 +114,8 @@ public static class MemoryAttribution
         var placed = byPid.Values
             .Select(process => snapshot.HasParents ? Place(process, Chain(process, byPid), own) : Alone(process, own[process.Pid]))
             .ToList();
-        var families = placed
-            .GroupBy(entry => entry.Family)
+        var grouped = placed.GroupBy(entry => entry.Family).ToList();
+        var families = grouped
             .Select(group => new FamilyUsage(
                 group.Key,
                 group.First().Source,
@@ -122,14 +128,19 @@ public static class MemoryAttribution
             .OrderByDescending(family => family.FootprintBytes)
             .ThenBy(family => family.Name, StringComparer.Ordinal)
             .ToList();
-        return new MemoryReport(
+        var byFamily = grouped.ToDictionary(
+            group => group.Key,
+            group => (IReadOnlyList<ProcessUsage>)[.. group.Select(entry => entry.Process).OrderByDescending(p => p.FootprintBytes).ThenBy(p => p.Pid)],
+            StringComparer.OrdinalIgnoreCase);
+        var report = new MemoryReport(
             snapshot.System,
             families,
-            Findings(snapshot.System, families, rules.Thresholds),
+            Findings(snapshot.System, families, rules),
             byPid.Count,
             snapshot.Unreadable,
             byPid.Values.Sum(process => process.FootprintBytes),
             snapshot.HasParents);
+        return (report, byFamily);
     }
 
     /// <summary><paramref name="bytes"/> in the largest unit that keeps it above one: <c>812 MB</c>, <c>3.4 GB</c>.</summary>
@@ -138,8 +149,9 @@ public static class MemoryAttribution
             ? string.Create(CultureInfo.InvariantCulture, $"{bytes / Gigabyte:0.0} GB")
             : string.Create(CultureInfo.InvariantCulture, $"{bytes / (1024d * 1024):0} MB");
 
-    private static List<MemoryFinding> Findings(SystemMemory system, IReadOnlyList<FamilyUsage> families, MemoryThresholds thresholds)
+    private static List<MemoryFinding> Findings(SystemMemory system, IReadOnlyList<FamilyUsage> families, MemoryRules rules)
     {
+        var thresholds = rules.Thresholds;
         List<MemoryFinding> findings = [];
         if (system.Pressure is PressureLevel.Warning or PressureLevel.Critical)
         {
@@ -192,7 +204,16 @@ public static class MemoryAttribution
                 $"{entry.family.Name} runs {entry.builds.Count} builds side by side across {entry.family.Instances.Count} instances, "
                 + $"{Size(entry.family.FootprintBytes)} together")));
 
-        return findings;
+        return [.. findings, .. families
+            .Select(family => (family, budget: rules.RuleByName(family.Name)?.EffectiveBudget(system.TotalBytes)))
+            .Where(entry => entry.budget is { } b && entry.family.FootprintBytes >= b.BudgetBytes)
+            .Select(entry => new MemoryFinding(
+                FindingKind.FamilyBudget,
+                entry.family.Name,
+                entry.family.FootprintBytes,
+                string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"{entry.family.Name} uses {Size(entry.family.FootprintBytes)} across {entry.family.Processes} {(entry.family.Processes == 1 ? "process" : "processes")} (budget {Size(entry.budget!.Value.BudgetBytes)}: {entry.budget.Value.Reason})")))];
     }
 
     /// <summary>

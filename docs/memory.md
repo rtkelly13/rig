@@ -4,9 +4,10 @@
 seen, for example after an OS upgrade. It only reports. It never closes or kills anything.
 
 ```bash
-rig memory report               # pressure, compressor, swap, then families largest first, then findings
-rig memory report --instances   # each family's instances and the children each one runs
-rig memory history --days 30    # one line per day of recorded samples
+rig memory report                 # pressure, compressor, swap, then families largest first, then findings
+rig memory report --instances     # each family's instances and the children each one runs
+rig memory history --days 30      # one line per day of recorded samples
+rig memory capture --family Orca  # write raw snapshot, Orca diagnostics, and macOS footprint/vmmap files
 ```
 
 ## Families
@@ -40,13 +41,21 @@ but does not size them.
 - **builds**: a family runs at least `builds` builds side by side. A build is identified by its app bundle,
   else the version in its path, else its path. Old sessions still running on an older CLI version show up
   here.
+- **family budget**: a family rule with optional `budget_gb` and/or `budget_percent` (tighter limit governs)
+  reached or exceeded its budget.
 
-## History
+## History and automatic captures
 
 The `memory-sample` job runs `rig memory record` on every tick. Each sample stores the machine figures, the
 OS version and the largest `recorded_families` families in `rig.db` (migration `005_memory_samples`).
 Samples older than `retention_days` are pruned. `history` averages each local day and lists every OS
 version seen that day, so the day of an upgrade shows both.
+
+When `rig memory record` sees a `family_budget` finding, it writes a rate-limited diagnostic bundle under
+`<appData>/diagnostics/memory/<timestamp>-<family>/` respecting `capture.cooldown_hours` per family and
+keeping the latest `capture.max_retained_bundles` folders (`snapshot.json`, `orca-diagnostics.json` when
+capturing Orca, and raw macOS `footprint-<pid>.txt` / `vmmap-<pid>.txt` for the top `capture.top_processes`
+processes).
 
 Process trees and pressure need macOS. On other platforms, each process is its own instance and pressure
 is unknown.

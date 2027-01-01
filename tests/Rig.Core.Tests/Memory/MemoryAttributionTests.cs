@@ -9,6 +9,8 @@ public sealed class MemoryAttributionTests
     private const long Megabyte = 1024 * 1024;
     private const string Claude = "/Users/me/.local/share/claude/versions/2.1.332";
     private const string Orca = "/Applications/Orca.app/Contents/MacOS/Orca";
+    private const string OrcaDaemonHost = "/Users/me/Library/Application Support/orca/daemon-host/node";
+    private const string Warp = "/Applications/Warp.app/Contents/MacOS/stable";
     private const string Chrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
     private const string Renderer =
         "/Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/157.0.8103.79/Helpers/"
@@ -23,9 +25,12 @@ public sealed class MemoryAttributionTests
             .Add(100, 1, Orca, 400)
             .Add(101, 100, "/bin/zsh", 10)
             .Add(102, 101, Claude, 500)
-            .Add(103, 102, "/opt/homebrew/bin/node", 80, "/Users/me/.npm/_npx/abc/node_modules/.bin/ok mcp");
+            .Add(103, 102, "/opt/homebrew/bin/node", 80, "/Users/me/.npm/_npx/abc/node_modules/.bin/ok mcp")
+            .Add(104, 1, OrcaDaemonHost, 112)
+            .Add(105, 1, Warp, 95);
 
-        var report = MemoryAttribution.Attribute(probe.Read(), Rules);
+        var detailed = MemoryAttribution.AttributeDetailed(probe.Read(), Rules);
+        var report = detailed.Report;
 
         var claude = Family(report, "Claude Code");
         Assert.Equal(FamilySource.Rule, claude.Source);
@@ -35,10 +40,15 @@ public sealed class MemoryAttributionTests
         Assert.Equal([new ChildUsage("OpenKnowledge MCP", true, 1, 80 * Megabyte)], session.Children);
 
         var orca = Family(report, "Orca");
-        Assert.Equal(FamilySource.App, orca.Source);
-        Assert.Equal(2, orca.Processes);
-        Assert.Equal([new ChildUsage("zsh", false, 1, 10 * Megabyte)], Assert.Single(orca.Instances).Children);
-        Assert.Equal(990 * Megabyte, report.MeasuredBytes);
+        Assert.Equal(FamilySource.Rule, orca.Source);
+        Assert.Equal(3, orca.Processes);
+        Assert.Equal(522 * Megabyte, orca.FootprintBytes);
+        Assert.Equal([new ChildUsage("zsh", false, 1, 10 * Megabyte)], orca.Instances[0].Children);
+        Assert.Equal([100, 104, 101], detailed.ProcessesByFamily["Orca"].Select(process => process.Pid));
+
+        var warp = Family(report, "Warp");
+        Assert.Equal(FamilySource.App, warp.Source);
+        Assert.Equal(1197 * Megabyte, report.MeasuredBytes);
     }
 
     [Fact]
@@ -125,6 +135,37 @@ public sealed class MemoryAttributionTests
         Assert.Equal(300 * Megabyte, repeated.Bytes);
         Assert.Equal("OpenKnowledge MCP runs separately under 3 of 3 Claude Code instances, 300 MB together", repeated.Message);
         Assert.StartsWith("Claude Code runs 2 builds", report.Findings[3].Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Family_budget_scales_between_an_8gb_mac_and_a_64gb_linux_machine()
+    {
+        // 2.45 GB Orca exceeds 30% of 8 GB (2.4 GB) on an 8 GB Mac, but stays under 2.5 GB on a 64 GB Linux box.
+        var macProbe = new FakeMemoryProbe
+        {
+            System = new SystemMemory(8L << 30, 1L << 30, 1L << 30, 0, 2L << 30, PressureLevel.Normal, "macOS 27.2.1"),
+        };
+        macProbe.Add(100, 1, Orca, 2510);
+
+        var macReport = MemoryAttribution.Attribute(macProbe.Read(), Rules);
+        var macFinding = Assert.Single(macReport.Findings, finding => finding.Kind == FindingKind.FamilyBudget);
+        Assert.Equal("Orca", macFinding.Family);
+        Assert.Contains("1 process (budget 2.4 GB: 30% of 8.0 GB)", macFinding.Message, StringComparison.Ordinal);
+
+        var linuxUnderProbe = new FakeMemoryProbe
+        {
+            System = new SystemMemory(64L << 30, 32L << 30, 0, 0, 0, PressureLevel.Normal, "Linux 6.12"),
+        };
+        linuxUnderProbe.Add(100, 1, Orca, 2510);
+        Assert.DoesNotContain(MemoryAttribution.Attribute(linuxUnderProbe.Read(), Rules).Findings, finding => finding.Kind == FindingKind.FamilyBudget);
+
+        var linuxOverProbe = new FakeMemoryProbe
+        {
+            System = new SystemMemory(64L << 30, 32L << 30, 0, 0, 0, PressureLevel.Normal, "Linux 6.12"),
+        };
+        linuxOverProbe.Add(100, 1, Orca, 1500).Add(101, 100, OrcaDaemonHost, 1200);
+        var linuxFinding = Assert.Single(MemoryAttribution.Attribute(linuxOverProbe.Read(), Rules).Findings, finding => finding.Kind == FindingKind.FamilyBudget);
+        Assert.Contains("2 processes (budget 2.5 GB: 2.5 GB)", linuxFinding.Message, StringComparison.Ordinal);
     }
 
     [Theory]

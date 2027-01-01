@@ -4,7 +4,7 @@ using Rig.Core.Memory;
 
 namespace Rig.Cli.Memory;
 
-/// <summary>The plain-text forms of <c>rig memory report</c> and <c>rig memory history</c>.</summary>
+/// <summary>The plain-text forms of <c>rig memory report</c>, <c>history</c>, and <c>capture</c>.</summary>
 internal static class MemoryText
 {
     private const int ChildrenShown = 4;
@@ -81,6 +81,16 @@ internal static class MemoryText
         }
 
         return text.ToString();
+    }
+
+    /// <summary>Summary of one written diagnostic capture bundle.</summary>
+    public static string Capture(CaptureResult result)
+    {
+        var pids = result.MacOsPids.Count > 0 ? $"pids {string.Join(", ", result.MacOsPids)}" : "none";
+        var pruned = result.PrunedBundles > 0 ? string.Create(CultureInfo.InvariantCulture, $"; pruned {Count(result.PrunedBundles, "old bundle")}") : "";
+        return string.Create(
+            CultureInfo.InvariantCulture,
+            $"captured {result.Family} -> {result.BundleDirectory.Replace('\\', '/')} ({Size(result.FootprintBytes)}, {Count(result.Processes, "process")}, orca {(result.HasOrcaDiagnostics ? "yes" : "no")}, macOS {pids}{pruned})\n");
     }
 
     private static string Size(long bytes) => MemoryAttribution.Size(bytes);

@@ -11,17 +11,21 @@ using Rig.Core.Text;
 namespace Rig.Cli.Memory;
 
 /// <summary>What <c>rig memory</c> reads and writes.</summary>
-/// <param name="Probe">Reads the machine's memory.</param>
-/// <param name="Rules">Loads the family rules and thresholds; throws <see cref="JsonInputException"/> when they are invalid.</param>
-/// <param name="Store">The sample history in <c>rig.db</c>.</param>
-internal sealed record MemoryHost(IMemoryProbe Probe, Func<MemoryRules> Rules, MemorySampleStore Store);
+internal sealed record MemoryHost(
+    IMemoryProbe Probe,
+    Func<MemoryRules> Rules,
+    MemorySampleStore Store,
+    IMemoryDiagnostics Diagnostics,
+    string DiagnosticsDir,
+    TimeProvider Clock);
 
 /// <summary>Executes <see cref="MemoryCommand"/> and its subcommands.</summary>
 internal sealed class MemoryHandler(MemoryHost host, TextWriter output, TextWriter error)
     : ICliHandler<MemoryCommand>,
       ICliHandler<MemoryCommand.ReportCommand>,
       ICliHandler<MemoryCommand.RecordCommand>,
-      ICliHandler<MemoryCommand.HistoryCommand>
+      ICliHandler<MemoryCommand.HistoryCommand>,
+      ICliHandler<MemoryCommand.CaptureCommand>
 {
     private const int MaxDays = 3650;
 
@@ -40,7 +44,8 @@ internal sealed class MemoryHandler(MemoryHost host, TextWriter output, TextWrit
             .Handle<MemoryCommand>(handler)
             .Handle<MemoryCommand.ReportCommand>(handler)
             .Handle<MemoryCommand.RecordCommand>(handler)
-            .Handle<MemoryCommand.HistoryCommand>(handler));
+            .Handle<MemoryCommand.HistoryCommand>(handler)
+            .Handle<MemoryCommand.CaptureCommand>(handler));
     }
 
     /// <inheritdoc />
@@ -61,13 +66,15 @@ internal sealed class MemoryHandler(MemoryHost host, TextWriter output, TextWrit
         Task.FromResult(Guarded(() =>
         {
             var rules = host.Rules();
-            var report = MemoryAttribution.Attribute(host.Probe.Read(), rules);
+            var snapshot = host.Probe.Read();
+            var report = MemoryAttribution.Attribute(snapshot, rules);
             var pruned = host.Store.Record(report, rules.RecordedFamilies, rules.RetentionDays);
+            var captureNote = RunAutoCapture(snapshot, report, rules);
             var system = report.System;
             var pruning = pruned > 0 ? string.Create(CultureInfo.InvariantCulture, $"; pruned {pruned} old sample(s)") : "";
             output.Write(string.Create(
                 CultureInfo.InvariantCulture,
-                $"recorded: pressure {system.Pressure.ToString().ToLowerInvariant()}, {MemoryAttribution.Size(report.MeasuredBytes)} measured across {report.Processes} {(report.Processes == 1 ? "process" : "processes")}, {MemoryAttribution.Size(system.SwapUsedBytes)} swap, {report.Findings.Count} finding(s){pruning}\n"));
+                $"recorded: pressure {system.Pressure.ToString().ToLowerInvariant()}, {MemoryAttribution.Size(report.MeasuredBytes)} measured across {report.Processes} {(report.Processes == 1 ? "process" : "processes")}, {MemoryAttribution.Size(system.SwapUsedBytes)} swap, {report.Findings.Count} finding(s){pruning}{captureNote}\n"));
             return (int)ExitCode.Clean;
         }));
 
@@ -87,6 +94,33 @@ internal sealed class MemoryHandler(MemoryHost host, TextWriter output, TextWrit
                 : MemoryText.History(days));
             return (int)ExitCode.Clean;
         }));
+
+    /// <inheritdoc />
+    public Task<int> HandleAsync(MemoryCommand.CaptureCommand command, CliContext context) =>
+        Task.FromResult(Guarded(() =>
+        {
+            var result = MemoryCapture.Capture(host.Probe.Read(), host.Rules(), host.Diagnostics, command.Family, command.Output, host.DiagnosticsDir, "manual", host.Clock);
+            output.Write(command.AsJson ? JsonSerializer.Serialize(result, Json) + "\n" : MemoryText.Capture(result));
+            return (int)ExitCode.Clean;
+        }));
+
+    private string RunAutoCapture(MemorySnapshot snapshot, MemoryReport report, MemoryRules rules)
+    {
+        try
+        {
+            var outcomes = MemoryCapture.TryAutoCapture(snapshot, report, rules, host.Diagnostics, host.DiagnosticsDir, host.Clock);
+            return outcomes.Count == 0
+                ? ""
+                : "; " + string.Join("; ", outcomes.Select(outcome => outcome.Captured
+                    ? $"captured {outcome.Family} -> {outcome.BundleDirectory!.Replace('\\', '/')}"
+                    : $"capture skipped for {outcome.Family} ({outcome.SkippedReason})"));
+        }
+        catch (Exception failure) when (failure is IOException or UnauthorizedAccessException)
+        {
+            error.WriteLine($"rig memory record: diagnostic capture skipped: {failure.Message}");
+            return "";
+        }
+    }
 
     private int Guarded(Func<int> run)
     {
