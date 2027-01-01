@@ -1,0 +1,67 @@
+{
+  "$comment": "Chrome tab triage URL rules for Keep / Recover / Discard classification. More specific host/path patterns win over bare hosts. Active video calls, audible media, pinned tabs, and the active tab are always hard-protected in code.",
+  "stale_idle_minutes": 1440,
+  "keep_single_per_profile": [
+    "mail.google.com",
+    "calendar.google.com"
+  ],
+  "rules": [
+    {
+      "pattern": "mail.google.com",
+      "disposition": "keep",
+      "reason": "Core email"
+    },
+    {
+      "pattern": "calendar.google.com",
+      "disposition": "keep",
+      "reason": "Core calendar"
+    },
+    {
+      "pattern": "127.0.0.1",
+      "disposition": "keep",
+      "max_idle_minutes": 1440,
+      "reason": "Active local dev server"
+    },
+    {
+      "pattern": "localhost",
+      "disposition": "keep",
+      "max_idle_minutes": 1440,
+      "reason": "Active local dev server"
+    },
+    {
+      "pattern": "github.com/*/*/pull/*",
+      "disposition": "recover",
+      "reason": "Open PR (recoverable in rig/GitHub)"
+    },
+    {
+      "pattern": "github.com/*/*/issues/*",
+      "disposition": "recover",
+      "reason": "Open issue (recoverable in rig/GitHub)"
+    },
+    {
+      "pattern": "github.com/*/*/pulls",
+      "disposition": "discard",
+      "reason": "PR list page (easy to reopen)"
+    },
+    {
+      "pattern": "github.com/orgs/*/repositories",
+      "disposition": "discard",
+      "reason": "Org repository index (easy to reopen)"
+    },
+    {
+      "pattern": "tmdn.org",
+      "disposition": "discard",
+      "reason": "One-off trademark search"
+    },
+    {
+      "pattern": "account.squarespace.com",
+      "disposition": "discard",
+      "reason": "One-off domain console"
+    },
+    {
+      "pattern": "npmjs.com/settings/*",
+      "disposition": "discard",
+      "reason": "One-off npm org settings"
+    }
+  ]
+}

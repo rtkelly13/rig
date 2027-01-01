@@ -57,6 +57,7 @@ public sealed record TabActionResult(
 /// <param name="LedgerPath">Default path for optional TSV ledger export.</param>
 /// <param name="Clock">Clock for timestamps; defaults to <see cref="TimeProvider.System"/>.</param>
 /// <param name="FeedPath">Standard atomic JSON feed path (for example <c>~/.rig/feeds/tab-triage.json</c>); defaults beside <paramref name="LedgerPath"/>.</param>
+/// <param name="ReadRules">Optional URL triage rules loader (<c>config/chrome-tab-triage.json</c>); null disables rule overrides.</param>
 public sealed record TabTriagePorts(
     Func<ChromeSession>? OpenChrome,
     IGitHubApi? GitHub,
@@ -65,7 +66,8 @@ public sealed record TabTriagePorts(
     Func<string, IReadOnlyDictionary<string, string>> ReadBookmarks,
     string LedgerPath,
     TimeProvider? Clock = null,
-    string? FeedPath = null);
+    string? FeedPath = null,
+    Func<TabTriageRules>? ReadRules = null);
 
 /// <summary>
 /// Coordinates Chrome tab triage across live Chrome windows, Chrome History/Bookmarks, GitHub PR resolution,
@@ -88,6 +90,13 @@ public sealed class TabTriageService(TabTriageStore store, TabTriagePorts ports)
 
     /// <summary>Reads the latest persisted snapshot without touching Chrome.</summary>
     public TabTriageSnapshot ReadSnapshot(int idleThresholdMinutes = 60) => store.ReadSnapshot(idleThresholdMinutes);
+
+    /// <summary>Reads the active URL triage rules (or <see cref="TabTriageRules.Empty"/> when not configured).</summary>
+    public TabTriageRules ReadRules() => ports.ReadRules?.Invoke() ?? TabTriageRules.Empty;
+
+    /// <summary>Computes self-improving URL rule suggestions from persisted triage history and reopens.</summary>
+    public IReadOnlyList<TabTriageRuleSuggestion> SuggestRules(int minEvidence = 2, TabTriageRules? currentRules = null) =>
+        TabTriageRuleLearner.Suggest(store.ReadSnapshot(), currentRules ?? ReadRules(), minEvidence);
 
     /// <summary>Resolves a profile filter (key, directory, or display name) to all matching stored profile keys.</summary>
     public IReadOnlySet<string> ResolveProfileKeys(string? profileFilter) => store.ResolveProfileKeys(profileFilter);
@@ -323,7 +332,13 @@ public sealed class TabTriageService(TabTriageStore store, TabTriagePorts ports)
                         alreadyClosedCount++;
                         if (!dryRun && matchedStored is not null)
                         {
-                            _ = store.RecordAction(matchedStored.TabKey, TabDispositions.Closed, noteText, markClosed: true);
+                            var alreadyDisposition = action switch
+                            {
+                                TabPlanActions.Recover => TabDispositions.Recovered,
+                                TabPlanActions.Discard => TabDispositions.Dropped,
+                                _ => TabDispositions.Closed,
+                            };
+                            _ = store.RecordAction(matchedStored.TabKey, alreadyDisposition, noteText, markClosed: true);
                             updatedCount++;
                         }
 
@@ -359,13 +374,20 @@ public sealed class TabTriageService(TabTriageStore store, TabTriagePorts ports)
                         vaultQueuedCount++;
                     }
 
+                    var dryStatus = action switch
+                    {
+                        TabPlanActions.VaultQueueAndClose => "would_vault_queue_and_close",
+                        TabPlanActions.Recover => "would_recover",
+                        TabPlanActions.Discard => "would_discard",
+                        _ => "would_close",
+                    };
                     outcomes.Add(new TabPlanApplyOutcome(
                         target,
                         matchedLive.TabKey,
                         matchedLive.Url,
                         matchedLive.Title,
                         action,
-                        TabPlanActions.QueuesForVault(action) ? "would_vault_queue_and_close" : "would_close",
+                        dryStatus,
                         noteText.Length > 0 ? noteText : matchedLive.Reason,
                         folder));
                 }
@@ -463,20 +485,33 @@ public sealed class TabTriageService(TabTriageStore store, TabTriagePorts ports)
                     }
                     else if (appliedClose.Closed)
                     {
-                        _ = store.RecordAction(live.TabKey, TabDispositions.Closed, noteText, markClosed: true);
+                        var closedDisposition = action switch
+                        {
+                            TabPlanActions.Recover => TabDispositions.Recovered,
+                            TabPlanActions.Discard => TabDispositions.Dropped,
+                            _ => TabDispositions.Closed,
+                        };
+                        _ = store.RecordAction(live.TabKey, closedDisposition, noteText, markClosed: true);
                         updatedCount++;
                     }
 
                     if (appliedClose.Closed)
                     {
                         closedCount++;
+                        var appliedStatus = action switch
+                        {
+                            TabPlanActions.VaultQueueAndClose => "vault_queued_and_closed",
+                            TabPlanActions.Recover => "recovered",
+                            TabPlanActions.Discard => "discarded",
+                            _ => "closed",
+                        };
                         outcomes.Add(new TabPlanApplyOutcome(
                             target,
                             live.TabKey,
                             live.Url,
                             live.Title,
                             action,
-                            TabPlanActions.QueuesForVault(action) ? "vault_queued_and_closed" : "closed",
+                            appliedStatus,
                             appliedClose.Detail,
                             folder));
                     }
@@ -573,7 +608,7 @@ public sealed class TabTriageService(TabTriageStore store, TabTriagePorts ports)
         }
 
         var normalizedAction = action.Trim().ToLowerInvariant();
-        var wantsClose = normalizedAction is "close" or "vault_queue_and_close";
+        var wantsClose = normalizedAction is "close" or "recover" or "discard" or "vault_queue_and_close";
         var wantsVault = normalizedAction is "vault_queue" or "vault_queue_and_close";
 
         var snapshot = store.ReadSnapshot(idleThresholdMinutes);
@@ -804,7 +839,8 @@ public sealed class TabTriageService(TabTriageStore store, TabTriagePorts ports)
             TrackedGitHubUrls: tracked,
             VisitsByProfile: visitsByProfile,
             BookmarksByProfile: bookmarksByProfile,
-            PriorByKey: prior);
+            PriorByKey: prior,
+            Rules: ports.ReadRules?.Invoke());
 
         var plan = TabTriageClassifier.Classify(windows, resolution, context);
         return (plan, windows, session, now, allAliases);

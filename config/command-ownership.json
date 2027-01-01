@@ -308,6 +308,7 @@
     {"Id": "cs:triage tabs list","Capability": "triage tabs list","Owner": "cs:triage tabs list","Platforms": ["linux","macos","windows"],"AliasTo": null},
     {"Id": "cs:triage tabs plan","Capability": "triage tabs plan","Owner": "cs:triage tabs plan","Platforms": ["linux","macos","windows"],"AliasTo": null},
     {"Id": "cs:triage tabs refresh","Capability": "triage tabs refresh","Owner": "cs:triage tabs refresh","Platforms": ["linux","macos","windows"],"AliasTo": null},
+    {"Id": "cs:triage tabs rules","Capability": "triage tabs rules","Owner": "cs:triage tabs rules","Platforms": ["linux","macos","windows"],"AliasTo": null},
     {"Id": "cs:triage tabs vault","Capability": "triage tabs vault","Owner": "cs:triage tabs vault","Platforms": ["linux","macos","windows"],"AliasTo": null},
     {"Id": "cs:triage verify","Capability": "triage verify","Owner": "cs:triage verify","Platforms": ["linux","macos","windows"],"AliasTo": null},
     {"Id": "cs:vault","Capability": "vault","Owner": "cs:vault","Platforms": ["linux","macos","windows"],"AliasTo": null},

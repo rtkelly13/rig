@@ -11,6 +11,12 @@ public static class TabPlanActions
     /// <summary>Close the tab in Chrome and record <c>closed</c>.</summary>
     public const string Close = "close";
 
+    /// <summary>Close the tab in Chrome and ingest it into <c>rig.db</c> as <c>recovered</c> for later lookup.</summary>
+    public const string Recover = "recover";
+
+    /// <summary>Close the tab in Chrome and record <c>dropped</c> without cluttering recovery history.</summary>
+    public const string Discard = "discard";
+
     /// <summary>Queue the tab for the Obsidian vault capture ledger and keep it open.</summary>
     public const string VaultQueue = "vault_queue";
 
@@ -43,6 +49,8 @@ public static class TabPlanActions
         return raw.Trim().ToLowerInvariant() switch
         {
             Close => Close,
+            Recover or "recovered" => Recover,
+            Discard or "discarded" => Discard,
             VaultQueue => VaultQueue,
             VaultQueueAndClose => VaultQueueAndClose,
             Keep or "kept" => Keep,
@@ -50,7 +58,7 @@ public static class TabPlanActions
             Drop or "dropped" => Drop,
             Resume or "resumed" => Resume,
             Review or "noop" or "skip" or "none" => Review,
-            var other => throw new ArgumentException($"Unsupported plan action '{other}'. Expected one of: close, vault_queue, vault_queue_and_close, keep, snooze, drop, resume, review."),
+            var other => throw new ArgumentException($"Unsupported plan action '{other}'. Expected one of: close, recover, discard, vault_queue, vault_queue_and_close, keep, snooze, drop, resume, review."),
         };
     }
 
@@ -58,7 +66,7 @@ public static class TabPlanActions
     public static bool IsExecutable(string normalizedAction) => normalizedAction != Review;
 
     /// <summary>Whether the action closes the tab in Chrome.</summary>
-    public static bool ClosesTab(string normalizedAction) => normalizedAction is Close or VaultQueueAndClose;
+    public static bool ClosesTab(string normalizedAction) => normalizedAction is Close or Recover or Discard or VaultQueueAndClose;
 
     /// <summary>Whether the action queues the tab for the Obsidian vault capture ledger.</summary>
     public static bool QueuesForVault(string normalizedAction) => normalizedAction is VaultQueue or VaultQueueAndClose;
@@ -166,14 +174,19 @@ public static class TabTriagePlanCodec
         {
             var suggestedAction = tab.Bucket switch
             {
+                TabBuckets.AutoClose when tab.Category is "rule-recover" or "stale-idle" => TabPlanActions.Recover,
+                TabBuckets.AutoClose when tab.Category is "rule-discard" => TabPlanActions.Discard,
                 TabBuckets.AutoClose => TabPlanActions.Close,
                 TabBuckets.VaultCandidate => TabPlanActions.VaultQueue,
                 TabBuckets.Protected => TabPlanActions.Keep,
+                _ when tab.Category is "rule-keep" => TabPlanActions.Keep,
                 _ => TabPlanActions.Review,
             };
 
             var action = tab.Bucket switch
             {
+                TabBuckets.AutoClose when tab.Category is "rule-recover" or "stale-idle" => TabPlanActions.Recover,
+                TabBuckets.AutoClose when tab.Category is "rule-discard" => TabPlanActions.Discard,
                 TabBuckets.AutoClose => TabPlanActions.Close,
                 TabBuckets.VaultCandidate when proposeVault => TabPlanActions.VaultQueue,
                 _ => TabPlanActions.Review,

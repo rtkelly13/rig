@@ -37,7 +37,8 @@ internal sealed class TriageHandler(TriageHost host, IQueueSource source, TextWr
             .Handle<TriageCommand.TabsCommand.TabsVaultCommand>(tabs)
             .Handle<TriageCommand.TabsCommand.TabsListCommand>(tabs)
             .Handle<TriageCommand.TabsCommand.TabsPlanCommand>(tabs)
-            .Handle<TriageCommand.TabsCommand.TabsApplyCommand>(tabs));
+            .Handle<TriageCommand.TabsCommand.TabsApplyCommand>(tabs)
+            .Handle<TriageCommand.TabsCommand.TabsRulesCommand>(tabs));
     }
 
     /// <inheritdoc />

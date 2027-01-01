@@ -23,6 +23,8 @@ namespace Rig.Cli.ReviewQueue;
 /// <param name="Clock">Clock for timestamps; defaults to <see cref="TimeProvider.System"/>.</param>
 /// <param name="Input">Optional stdin reader for <c>triage tabs apply -</c>; defaults to <see cref="Console.In"/>.</param>
 /// <param name="FeedPath">Standard atomic JSON feed path (for example <c>~/.rig/feeds/tab-triage.json</c>).</param>
+/// <param name="ReadRules">Optional URL triage rules loader (<c>config/chrome-tab-triage.json</c>).</param>
+/// <param name="DefaultRulesPath">Default config path written by <c>rig triage tabs rules --apply</c>.</param>
 internal sealed record TabTriageHost(
     Func<ChromeSession>? OpenChrome,
     IGitHubApi? GitHub,
@@ -32,7 +34,9 @@ internal sealed record TabTriageHost(
     string LedgerPath,
     TimeProvider? Clock = null,
     TextReader? Input = null,
-    string? FeedPath = null);
+    string? FeedPath = null,
+    Func<TabTriageRules>? ReadRules = null,
+    string? DefaultRulesPath = null);
 
 /// <summary>Executes <see cref="TriageCommand.TabsCommand"/> and its subcommands.</summary>
 internal sealed class TabTriageHandler(TriageHost host, TextWriter output, TextWriter error)
@@ -41,7 +45,8 @@ internal sealed class TabTriageHandler(TriageHost host, TextWriter output, TextW
       ICliHandler<TriageCommand.TabsCommand.TabsVaultCommand>,
       ICliHandler<TriageCommand.TabsCommand.TabsListCommand>,
       ICliHandler<TriageCommand.TabsCommand.TabsPlanCommand>,
-      ICliHandler<TriageCommand.TabsCommand.TabsApplyCommand>
+      ICliHandler<TriageCommand.TabsCommand.TabsApplyCommand>,
+      ICliHandler<TriageCommand.TabsCommand.TabsRulesCommand>
 {
     /// <inheritdoc />
     public Task<int> HandleAsync(TriageCommand.TabsCommand command, CliContext context) =>
@@ -407,6 +412,106 @@ internal sealed class TabTriageHandler(TriageHost host, TextWriter output, TextW
         }
     }
 
+    /// <inheritdoc />
+    public async Task<int> HandleAsync(TriageCommand.TabsCommand.TabsRulesCommand command, CliContext context)
+    {
+        var ct = context.CancellationToken;
+        if (command.MinEvidence < 1)
+        {
+            await error.WriteLineAsync("--min-evidence must be 1 or greater.".AsMemory(), ct).ConfigureAwait(false);
+            return (int)ExitCode.Error;
+        }
+
+        try
+        {
+            var service = CreateService(command.Database, vaultOverride: null);
+            var activeRules = !string.IsNullOrWhiteSpace(command.ConfigPath) && File.Exists(command.ConfigPath)
+                ? TabTriageRules.Load(command.ConfigPath)
+                : host.Tabs?.ReadRules?.Invoke() ?? TabTriageRules.Packaged();
+
+            var computeSuggestions = command.Suggest || command.Apply;
+            var suggestions = computeSuggestions
+                ? service.SuggestRules(command.MinEvidence, activeRules)
+                : [];
+
+            string? writtenPath = null;
+            var appliedCount = 0;
+            if (command.Apply && suggestions.Count > 0)
+            {
+                var destination = !string.IsNullOrWhiteSpace(command.ConfigPath)
+                    ? command.ConfigPath
+                    : host.Tabs?.DefaultRulesPath;
+                if (string.IsNullOrWhiteSpace(destination))
+                {
+                    await error.WriteLineAsync("No rules config path configured; pass --config <path> with --apply.".AsMemory(), ct).ConfigureAwait(false);
+                    return (int)ExitCode.Error;
+                }
+
+                var additions = suggestions.Select(s => new TabTriageRule(
+                    s.Pattern,
+                    s.ProposedDisposition,
+                    Reason: $"Learned: {s.Evidence}"));
+                activeRules = activeRules.Merge(additions);
+                activeRules.Save(destination);
+                writtenPath = destination;
+                appliedCount = suggestions.Count;
+            }
+
+            if (command.Json)
+            {
+                var node = new JsonObject
+                {
+                    ["stale_idle_minutes"] = activeRules.StaleIdleMinutes,
+                    ["keep_single_per_profile"] = new JsonArray([.. activeRules.KeepSinglePerProfile.Select(h => (JsonNode)h)]),
+                    ["rules"] = new JsonArray([.. activeRules.Rules.Select(r => (JsonNode)new JsonObject
+                    {
+                        ["pattern"] = r.Pattern,
+                        ["disposition"] = r.Disposition,
+                        ["max_idle_minutes"] = r.MaxIdleMinutes,
+                        ["reason"] = r.Reason,
+                    })]),
+                    ["suggestions"] = new JsonArray([.. suggestions.Select(s => (JsonNode)new JsonObject
+                    {
+                        ["pattern"] = s.Pattern,
+                        ["proposed_disposition"] = s.ProposedDisposition,
+                        ["current_disposition"] = s.CurrentDisposition,
+                        ["supporting_count"] = s.SupportingCount,
+                        ["evidence"] = s.Evidence,
+                    })]),
+                    ["applied_count"] = appliedCount,
+                    ["written_path"] = writtenPath,
+                };
+                await output.WriteLineAsync(JsonOutput.Format(node, keepNonAscii: true).AsMemory(), ct).ConfigureAwait(false);
+                return (int)ExitCode.Clean;
+            }
+
+            await output.WriteLineAsync(string.Create(
+                CultureInfo.InvariantCulture,
+                $"Tab triage rules: {activeRules.Rules.Count} rule(s), {activeRules.KeepSinglePerProfile.Count} single-keep host(s), stale threshold {activeRules.StaleIdleMinutes}m.").AsMemory(), ct).ConfigureAwait(false);
+            foreach (var suggestion in suggestions)
+            {
+                var change = suggestion.CurrentDisposition is null
+                    ? suggestion.ProposedDisposition
+                    : $"{suggestion.CurrentDisposition} -> {suggestion.ProposedDisposition}";
+                await output.WriteLineAsync($"  [suggest] {suggestion.Pattern} => {change} ({suggestion.Evidence})".AsMemory(), ct).ConfigureAwait(false);
+            }
+
+            if (writtenPath is not null)
+            {
+                await output.WriteLineAsync(string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"Applied {appliedCount} rule update(s) to {writtenPath}").AsMemory(), ct).ConfigureAwait(false);
+            }
+
+            return (int)ExitCode.Clean;
+        }
+        catch (Exception ex) when (IsHandled(ex, ct))
+        {
+            await error.WriteLineAsync($"Tab triage rules failed: {ex.Message}".AsMemory(), ct).ConfigureAwait(false);
+            return (int)ExitCode.Drift;
+        }
+    }
+
     private TabTriageService CreateService(string? dbOverride, string? vaultOverride)
     {
         var db = dbOverride ?? host.Database;
@@ -427,7 +532,8 @@ internal sealed class TabTriageHandler(TriageHost host, TextWriter output, TextW
             tabs.ReadBookmarks,
             tabs.LedgerPath,
             clock,
-            tabs.FeedPath);
+            tabs.FeedPath,
+            tabs.ReadRules);
         return new TabTriageService(store, ports);
     }
 
@@ -449,7 +555,8 @@ internal sealed class TabTriageHandler(TriageHost host, TextWriter output, TextW
     {
         "all" or "" => tab.OpenNow,
         "queued" or "vault_queued" => tab.Disposition == TabDispositions.VaultQueued,
-        "closed" or "done" => !tab.OpenNow || tab.Disposition is TabDispositions.Closed or TabDispositions.Dropped,
+        "recovered" => tab.Disposition == TabDispositions.Recovered,
+        "closed" or "done" => !tab.OpenNow || tab.Disposition is TabDispositions.Closed or TabDispositions.Dropped or TabDispositions.Recovered,
         "auto_close" => tab.OpenNow && tab.Bucket == TabBuckets.AutoClose,
         "vault" or "vault_candidate" => tab.OpenNow && tab.Bucket == TabBuckets.VaultCandidate,
         "review" => tab.OpenNow && tab.Bucket == TabBuckets.Review,

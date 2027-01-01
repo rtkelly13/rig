@@ -218,10 +218,19 @@ public sealed class TabTriageCommandTests : IDisposable
         Assert.Contains("starred", _output.ToString(), StringComparison.Ordinal);
 
         // Cover every list --bucket filter arm and apply error paths (invalid JSON & missing file).
-        foreach (var bucket in new[] { "queued", "closed", "auto_close", "vault", "review", "protected", "custom" })
+        foreach (var bucket in new[] { "queued", "recovered", "closed", "auto_close", "vault", "review", "protected", "custom" })
         {
             Assert.Equal(0, await Run("triage", "tabs", "list", "--bucket", bucket));
         }
+
+        // Cover `triage tabs rules` (default, --suggest --json, and --apply --config).
+        var rulesConfig = Path.Join(_temp.Path, "chrome-tab-triage.json");
+        Assert.Equal(0, await Run("triage", "tabs", "rules"));
+        Assert.Contains("Tab triage rules:", _output.ToString(), StringComparison.Ordinal);
+        Assert.Equal(0, await Run("triage", "tabs", "rules", "--suggest", "--json"));
+        Assert.Contains("\"keep_single_per_profile\"", _output.ToString(), StringComparison.Ordinal);
+        Assert.Equal(0, await Run("triage", "tabs", "rules", "--apply", "--config", rulesConfig, "--json"));
+        Assert.Equal(2, await Run("triage", "tabs", "rules", "--min-evidence", "0"));
 
         Assert.Equal(2, await RunWithStdin("{bad-json", "triage", "tabs", "apply"));
         Assert.Contains("Invalid tab triage plan", _error.ToString(), StringComparison.Ordinal);
