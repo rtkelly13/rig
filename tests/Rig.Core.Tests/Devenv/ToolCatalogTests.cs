@@ -139,6 +139,47 @@ public sealed class ToolCatalogTests : IDisposable
     }
 
     [Fact]
+    public void A_catalog_reads_install_scripts_by_platform_and_the_bundled_hex_has_them()
+    {
+        var install = ToolCatalog.Parse("""[{"id":"x","name":"x","description":"d","install":{"brew":"x","script":{"windows":"w","linux":"l"}}}]""", "mine.json").Single().Install;
+
+        Assert.Equal(new ToolInstall(null, "x", null, new ToolScripts("w", null, "l")), install);
+        Assert.Throws<InvalidDataException>(() => ToolCatalog.Parse("""[{"id":"x","name":"x","description":"d","install":{"script":"curl | sh"}}]""", "mine.json"));
+
+        var hex = ToolCatalog.Parse(ToolCatalog.BundledText, "bundled").Single(t => t.Id == "hex").Install;
+        Assert.Equal("anomalyco/tap/hex", hex.Brew);
+        Assert.Null(hex.Winget);
+        Assert.Null(hex.Script!.MacOS);
+        Assert.Contains("install-windows.ps1", hex.Script.Windows, StringComparison.Ordinal);
+        Assert.Contains("install-linux.sh", hex.Script.Linux, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_install_script_for_this_platform_runs_instead_of_the_package_manager()
+    {
+        var tool = new DevTool("t", "T", "d", "c", new ToolInstall(null, "cask", "t", new ToolScripts("win cmd", null, "linux cmd")), false);
+        var proc = new FakeProc().Answer(new Ran(0, string.Empty, string.Empty), "sh").Answer(new Ran(0, string.Empty, string.Empty), "powershell").Answer(new Ran(0, string.Empty, string.Empty), "brew");
+
+        var linux = new DevTools(new Homebrew(proc), _ => null, new InstallScripts(proc, windows: false, macOS: false));
+        Assert.Equal("its install script", linux.MeansOf(tool));
+        Assert.True(await linux.InstallAsync(tool, quiet: true, Token));
+        Assert.Equal(["sh", "-c", "linux cmd"], proc.Requests[^1].Argv);
+        Assert.False(proc.Requests[^1].Attached);
+
+        var windows = new DevTools(null, _ => null, new InstallScripts(proc, windows: true, macOS: false));
+        Assert.True(await windows.InstallAsync(tool, quiet: false, Token));
+        Assert.Equal(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", "win cmd"], proc.Requests[^1].Argv);
+        Assert.True(proc.Requests[^1].Attached);
+
+        var mac = new DevTools(new Homebrew(proc), _ => null, new InstallScripts(proc, windows: false, macOS: true));
+        Assert.Equal("brew", mac.MeansOf(tool));
+        Assert.True(await mac.InstallAsync(tool, quiet: true, Token));
+        Assert.Equal(["brew", "install", "cask"], proc.Requests[^1].Argv);
+
+        Assert.Null(new DevTools(null, _ => null, new InstallScripts(proc, windows: false, macOS: true)).MeansOf(tool));
+    }
+
+    [Fact]
     public async Task A_tool_is_installed_when_its_program_is_on_the_path_or_its_package_is()
     {
         var proc = new FakeProc().Answer(new Ran(0, "jq\n", string.Empty), "brew", "list").Answer(new Ran(0, string.Empty, string.Empty), "brew", "install");

@@ -104,6 +104,30 @@ public sealed class ToolsCommandsTests : IDisposable
     }
 
     [Fact]
+    public async Task A_tool_with_an_install_script_is_installed_by_it_where_the_package_manager_has_no_package()
+    {
+        Missing("hex");
+        _onPath.Add("winget");
+        _proc.Answer(Done, "winget").Answer(Done, "powershell");
+
+        var (code, output, error) = await RunAsync(true, "tools");
+
+        Assert.Equal(0, code);
+        Assert.Empty(error);
+        Assert.Contains("Installing Hex...\n✓ Installed Hex\n", output, StringComparison.Ordinal);
+        Assert.DoesNotContain("- Hex:", output, StringComparison.Ordinal);
+        var script = Assert.Single(Ran, argv => argv[0] == "powershell");
+        Assert.DoesNotContain(Ran, argv => argv[0] == "winget" && argv.Contains("hex"));
+        Assert.Contains("install-windows.ps1", script[^1], StringComparison.Ordinal);
+
+        _proc.Answer(new Ran(1, string.Empty, "boom"), "powershell");
+        var (failed, _, why) = await RunAsync(true, "tools");
+
+        Assert.Equal(1, failed);
+        Assert.Contains("! Failed to install Hex via its install script.\n", why, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_dry_run_names_what_it_would_install_and_installs_nothing()
     {
         Missing("gh");
